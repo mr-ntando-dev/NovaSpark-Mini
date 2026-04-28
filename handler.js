@@ -8,6 +8,7 @@
 const config      = require('./config');
 const antilinkMod = require('./commands/group/antilink');
 const antiwordMod = require('./commands/group/antiword');
+const waProtect   = require('./utils/waprotect');
 
 // ── Lazy-load command registry ─────────────────────────────────────────────────
 const COMMANDS = {
@@ -66,6 +67,10 @@ const COMMANDS = {
   botowner:   () => require('./commands/owner/botowner'),
   shutdown:   () => require('./commands/owner/shutdown'),
   setname:    () => require('./commands/owner/setname'),
+  waprotect:  () => require('./commands/owner/waprotect'),
+  wap:        () => require('./commands/owner/waprotect'),
+  lock:       () => require('./commands/owner/waprotect'),
+  unlock:     () => require('./commands/owner/waprotect'),
 };
 
 // ── Anti-spam tracker ──────────────────────────────────────────────────────────
@@ -156,6 +161,16 @@ async function handler(sock, msg) {
   // ── Auto-read ────────────────────────────────────────────────────────────────
   if (config.autoRead) {
     try { await sock.readMessages([msg.key]); } catch {}
+  }
+
+  // ── WA Protection — block all non-owner messages when active ─────────────────
+  if (waProtect.isActive() && !isOwner(msg)) {
+    try {
+      await sock.sendMessage(jid, {
+        text: '🛡️ *WA Protection is ON.*\nThis bot is currently locked by the admin.\nOnly the bot owner can use commands right now.',
+      }, { quoted: msg });
+    } catch {}
+    return;
   }
 
   // ── Anti-link ────────────────────────────────────────────────────────────────

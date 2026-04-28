@@ -46,6 +46,15 @@ module.exports = {
     { name: 'Pro',      price: '$5/month',  perks: ['Unlimited downloads', 'All Basic perks', 'VIP badge in menu'] },
   ],
 
+  // ── Admin Panel ───────────────────────────────────────────────────────────
+  adminUsername: process.env.ADMIN_USERNAME || 'devntando',
+  adminPassword: process.env.ADMIN_PASSWORD || 'ntando',
+  adminSecret:   process.env.ADMIN_SECRET   || 'novaspark-admin-secret-2025',
+
+  // ── WA Protection (runtime toggle — also persisted in database/settings.json)
+  // Set WAPROTECT=true env var to enable protection on startup.
+  waProtect: process.env.WAPROTECT === 'true',
+
   // ── Download limits (per day) ─────────────────────────────────────────────
   limits: {
     free:    { play: 3,  video: 2,  tiktok: 3  },
