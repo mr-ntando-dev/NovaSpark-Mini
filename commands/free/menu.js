@@ -1,10 +1,10 @@
 /**
- * ⚡ NovaSpark Mini — NEON-MD Style Menu
- * Time-based greeting, tree-style borders, categorised sections.
+ * ⚡ NovaSpark Mini v2.0.0 — Premium Menu
+ * .menu / .help / .cmds [category]
+ * Categories: ai, tools, group, owner
  * By Dev-Ntando
  */
 'use strict';
-
 const config = require('../../config');
 
 function getGreeting() {
@@ -17,141 +17,155 @@ function getGreeting() {
 }
 
 module.exports = async (sock, msg, args) => {
-  const jid     = msg.key.remoteJid;
-  const sender  = (msg.key.participant || msg.key.remoteJid).split('@')[0].split(':')[0];
-  const P       = config.prefix || '.';
+  const jid      = msg.key.remoteJid;
+  const sender   = (msg.key.participant || msg.key.remoteJid).split('@')[0].split(':')[0];
+  const P        = config.prefix;
   const greeting = getGreeting();
-
-  // uptime
-  const up    = process.uptime();
-  const upStr = `${Math.floor(up/3600)}h ${Math.floor((up%3600)/60)}m ${Math.floor(up%60)}s`;
-
-  // memory
-  const memMB = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
-
-  // date/time
-  const now = new Date().toLocaleString('en-ZA', {
+  const up       = process.uptime();
+  const upStr    = `${Math.floor(up/3600)}h ${Math.floor((up%3600)/60)}m ${Math.floor(up%60)}s`;
+  const memMB    = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
+  const now      = new Date().toLocaleString('en-ZA', {
     timeZone: config.timezone || 'Africa/Harare',
     weekday: 'short', month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit', hour12: false,
   });
 
-  // ── Border helpers ─────────────────────────────────────────────────────────
-  const TOP  = '╔' + '═'.repeat(34) + '╗';
-  const MID  = '╠' + '═'.repeat(34) + '╣';
-  const BOT  = '╚' + '═'.repeat(34) + '╝';
-  const DIV  = '┄'.repeat(34);
-  const SEP  = '━'.repeat(34);
-  const c    = cmd => `  ╰┈➤ *${P}${cmd}*`;
-  const sec  = (emo, title) => `\n${emo} *${title}*\n${DIV}`;
+  const TOP  = '╔' + '═'.repeat(36) + '╗';
+  const MID  = '╠' + '═'.repeat(36) + '╣';
+  const BOT  = '╚' + '═'.repeat(36) + '╝';
+  const SEP  = '┄'.repeat(36);
+  const LINE = '━'.repeat(36);
+  const c    = (cmd, desc) => `  ╰┈➤ *${P}${cmd}*${desc ? `  — _${desc}_` : ''}`;
+  const sec  = (emo, title) => `\n${emo} *${title}*\n${SEP}`;
 
-  const subArg = (args[0] || '').toLowerCase();
+  const sub = (args[0] || '').toLowerCase();
 
-  // ── Category-specific menus ────────────────────────────────────────────────
-  if (subArg === 'ai') {
+  // ── Submenu: AI ──────────────────────────────────────────────────────────────
+  if (sub === 'ai') {
     return sock.sendMessage(jid, { text: [
       TOP,
-      '║  🤖  A I   C O M M A N D S',
-      BOT,
-      c('ask <question>    — Ask AI anything'),
-      c('ai <question>     — Alias for .ask'),
-      c('chat <message>    — Casual AI chat'),
+      `║  🤖  A I   C O M M A N D S`,
+      BOT, '',
+      c('ask <question>',  'Ask AI anything'),
+      c('ai <question>',   'Alias for .ask'),
+      c('chat <message>',  'Casual conversation'),
+      c('gpt <question>',  'GPT-style response'),
       '',
-      `_Use ${P}menu for full menu_`,
+      `_${P}menu to return to main menu_`,
     ].join('\n') }, { quoted: msg });
   }
 
-  if (subArg === 'tools') {
+  // ── Submenu: Tools ────────────────────────────────────────────────────────────
+  if (sub === 'tools') {
     return sock.sendMessage(jid, { text: [
       TOP,
-      '║  🔧  T O O L S',
-      BOT,
-      c('qr <text>         — Generate QR code'),
-      c('fact              — Random fun fact'),
-      c('joke              — Random joke'),
-      c('quote             — Motivational quote'),
-      c('ping              — Check bot latency'),
+      `║  🔧  T O O L S   &   U T I L S`,
+      BOT, '',
+      c('ping',              'Bot latency & uptime'),
+      c('calc <expr>',       'Calculator'),
+      c('toss',              'Flip a coin'),
+      c('8ball <question>',  'Magic 8-ball'),
+      c('time [zone]',       'Current time'),
+      c('weather <city>',    'Live weather'),
+      c('fact',              'Random fun fact'),
+      c('joke',              'Random joke'),
+      c('quote',             'Motivational quote'),
+      c('define <word>',     'Dictionary lookup'),
+      c('tr <lang> <text>',  'Translate text'),
+      c('qr <text>',         'Generate QR code'),
       '',
-      `_Use ${P}menu for full menu_`,
+      `_${P}menu to return to main menu_`,
     ].join('\n') }, { quoted: msg });
   }
 
-  if (subArg === 'group') {
+  // ── Submenu: Group ────────────────────────────────────────────────────────────
+  if (sub === 'group') {
     return sock.sendMessage(jid, { text: [
       TOP,
-      '║  🛡️  G R O U P   C O M M A N D S',
-      BOT,
-      c('antilink on/off   — Block WA group links'),
-      c('welcome on/off    — Welcome new members'),
-      c('kick @user        — Remove from group'),
-      c('mute              — Mute group (admins only)'),
-      c('unmute            — Unmute group'),
-      c('tagall [msg]      — Tag all members'),
-      c('groupinfo         — Group statistics'),
+      `║  🛡️  G R O U P   C O M M A N D S`,
+      BOT, '',
+      c('antilink on/off',     'Block WA group links'),
+      c('antiword on/off',     'Filter bad language'),
+      c('welcome on/off',      'Welcome new members'),
+      c('goodbye on/off',      'Goodbye messages'),
+      c('setwelcome <msg>',    'Custom welcome message'),
+      c('rules',               'Show group rules'),
+      c('setrules <rules>',    'Set group rules'),
+      c('kick @user',          'Remove a member'),
+      c('promote @user',       'Make someone admin'),
+      c('demote @user',        'Remove admin rights'),
+      c('mute',                'Mute the group'),
+      c('unmute',              'Unmute the group'),
+      c('tagall [msg]',        'Mention all members'),
+      c('groupinfo',           'Group statistics'),
+      c('warn @user [reason]', 'Issue a warning'),
+      c('warnings @user',      'Check warnings'),
+      c('resetwarn @user',     'Clear user warnings'),
+      c('clearwarn',           'Clear all warnings'),
       '',
-      `_Use ${P}menu for full menu_`,
+      `_${P}menu to return to main menu_`,
     ].join('\n') }, { quoted: msg });
   }
 
-  if (subArg === 'owner') {
+  // ── Submenu: Owner ────────────────────────────────────────────────────────────
+  if (sub === 'owner') {
     return sock.sendMessage(jid, { text: [
       TOP,
-      '║  👑  O W N E R   C O M M A N D S',
-      BOT,
-      c('botstats          — Bot runtime stats'),
-      c('broadcast <msg>   — Send to all groups'),
+      `║  👑  O W N E R   C O M M A N D S`,
+      BOT, '',
+      c('botstats',       'Full runtime stats'),
+      c('broadcast <msg>','Send to all groups'),
+      c('bc <msg>',       'Alias for broadcast'),
+      c('botowner',       'Bot owner info'),
+      c('setname <name>', 'Change bot display name'),
+      c('shutdown',       'Power off the bot'),
       '',
-      `_Use ${P}menu for full menu_`,
+      `_${P}menu to return to main menu_`,
     ].join('\n') }, { quoted: msg });
   }
 
-  // ── Main menu ─────────────────────────────────────────────────────────────
+  // ── Main Menu ─────────────────────────────────────────────────────────────────
   const text = [
     TOP,
-    `║  ⚡  N O V A S P A R K   M I N I  ⚡`,
-    `║     v${config.botVersion}  ·  By Dev-Ntando`,
+    `║  ⚡  N O V A S P A R K   M I N I  v${config.botVersion}  ⚡`,
+    `║        By Dev-Ntando`,
     MID,
-    `║  ${greeting}!`,
+    `║  ${greeting}, *+${sender}*!`,
     BOT,
     '',
-    `> 👤 *+${sender}*`,
     `> 🕐 ${now}`,
-    `> ⏱️ Uptime: *${upStr}*  ·  💾 *${memMB} MB*`,
-    SEP,
+    `> ⏱️ Uptime: *${upStr}*   💾 *${memMB} MB*`,
+    LINE,
 
-    sec('🤖', 'A I   C O M M A N D S'),
-    c('ask <question>'),
-    c('ai <question>'),
-    c('chat <message>'),
+    sec('🤖', 'A I'),
+    c('ask / ai / chat / gpt'),
 
-    SEP,
     sec('🔧', 'T O O L S   &   U T I L I T I E S'),
-    c('qr <text>'),
-    c('fact'),
-    c('joke'),
-    c('quote'),
     c('ping'),
+    c('calc   toss   8ball'),
+    c('time   weather'),
+    c('fact   joke   quote'),
+    c('define   tr   qr'),
 
-    SEP,
     sec('🛡️', 'G R O U P   M A N A G E M E N T'),
-    c('antilink on/off'),
-    c('welcome on/off'),
-    c('kick @user'),
-    c('mute  /  unmute'),
-    c('tagall [message]'),
+    c('antilink   antiword'),
+    c('welcome   goodbye   setwelcome'),
+    c('rules   setrules'),
+    c('kick   promote   demote'),
+    c('mute   unmute   tagall'),
     c('groupinfo'),
+    c('warn   warnings   resetwarn   clearwarn'),
 
-    SEP,
-    sec('👑', 'O W N E R   C O M M A N D S'),
-    c('botstats'),
-    c('broadcast <message>'),
+    sec('👑', 'O W N E R'),
+    c('botstats   broadcast   bc'),
+    c('botowner   setname   shutdown'),
 
-    SEP,
+    LINE,
     '',
-    `> 📌 Prefix: *${P}*  ·  Bot: *${config.botName}*`,
-    `> 📂 ${P}menu ai  ·  ${P}menu tools  ·  ${P}menu group  ·  ${P}menu owner`,
+    `📌 *Prefix:* \`${P}\`   *Bot:* ${config.botName}`,
+    `📂 ${P}menu ai  ·  ${P}menu tools  ·  ${P}menu group  ·  ${P}menu owner`,
     '',
-    `_⚡ NovaSpark Mini v${config.botVersion} · Dev-Ntando_`,
+    `_⚡ NovaSpark Mini v${config.botVersion} — Dev-Ntando_`,
   ].join('\n');
 
   await sock.sendMessage(jid, { text }, { quoted: msg });
