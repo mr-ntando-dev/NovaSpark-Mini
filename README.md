@@ -3,7 +3,7 @@
 # ⚡ NovaSpark Mini
 
 **Lean WhatsApp MD Bot with Web Pairing UI**
-*No QR code scanning. Pair from any browser. Auto-runs after pairing.*
+*Pair from any browser. Bot starts automatically — no copy-pasting, no restarts.*
 
 By [Dev-Ntando](https://github.com/dev-modder) · Powered by [Baileys](https://github.com/WhiskeySockets/Baileys)
 
@@ -13,25 +13,25 @@ By [Dev-Ntando](https://github.com/dev-modder) · Powered by [Baileys](https://g
 
 ---
 
-## 🚀 One-Click Deploy to Render
+## 🚀 Deploy & Pair in 4 Steps
 
-1. Click **Deploy to Render** above
-2. Set your `OWNER_NUMBER` environment variable (your WhatsApp number)
-3. Deploy — the bot starts, the web server comes up on your Render URL
-4. Visit `https://your-app.onrender.com/pair`
-5. Enter your WhatsApp number → get a pairing code → enter it in WhatsApp
-6. Copy the `SESSION_ID` shown on the page
-7. Go to Render → your service → **Environment** → add `SESSION_ID` = paste value
-8. Save → Render restarts → **bot is online automatically** ✅
+1. **Click Deploy to Render** above (or connect this repo manually as a Web Service)
+2. Set `OWNER_NUMBER` to your WhatsApp number (country code, no +), then deploy
+3. Once deployed, visit `https://your-app.onrender.com/pair`
+4. Enter your number → copy the 8-digit code → enter it in WhatsApp under **Linked Devices**
+
+**That's it.** The bot comes online automatically the moment WhatsApp confirms. No `SESSION_ID` to copy. No restart. No extra steps.
+
+> Sessions are saved to disk (`session/creds.json`). If the bot restarts, it reconnects using the saved creds — no re-pairing needed unless WhatsApp revokes the session.
 
 ---
 
-## 🛠️ Commands
+## 📋 Commands
 
 | Category | Commands |
 |----------|----------|
-| 🤖 AI | `.ask`, `.ai`, `.chat` |
-| 🛠️ Tools | `.qr`, `.fact`, `.joke`, `.quote`, `.ping` |
+| 🤖 AI | `.ask`, `.ai`, `.chat` — ask anything |
+| 🛠️ Tools | `.fact`, `.joke`, `.quote`, `.qr`, `.ping` |
 | 👥 Group (admin) | `.antilink`, `.welcome`, `.kick`, `.mute`, `.unmute`, `.tagall`, `.groupinfo` |
 | ⚙️ Owner | `.botstats`, `.broadcast` |
 | ℹ️ Info | `.menu` |
@@ -42,14 +42,22 @@ By [Dev-Ntando](https://github.com/dev-modder) · Powered by [Baileys](https://g
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `SESSION_ID` | After pairing | — | Encoded WhatsApp session (generated at `/pair`) |
-| `OWNER_NUMBER` | Yes | `263786831091` | Your WhatsApp number (no + or spaces) |
+| `OWNER_NUMBER` | **Yes** | `263786831091` | Your WhatsApp number (no + or spaces) |
 | `OWNER_NAME` | No | `Dev-Ntando` | Your display name |
 | `BOT_NAME` | No | `NovaSpark Mini` | Bot display name |
 | `PREFIX` | No | `.` | Command prefix |
 | `TZ` | No | `Africa/Harare` | Timezone |
 | `AUTO_READ` | No | `true` | Mark messages as read |
 | `AUTO_TYPING` | No | `true` | Show typing indicator |
+| `SESSION_ID` | No | — | Optional: pre-seed a session (migration from NovaSpark Bot) |
+
+---
+
+## 🔄 Auto-Reconnect
+
+- On any disconnect → exponential back-off, reconnects automatically
+- On 401 (WhatsApp revoked session) → clears stale creds, restarts, you re-pair at `/pair`
+- On 515 (restart required, normal after pairing) → auto-reconnects in 2 s
 
 ---
 
@@ -60,46 +68,33 @@ git clone https://github.com/dev-modder/NovaSpark-Mini
 cd NovaSpark-Mini
 npm install
 node index.js
-# Open http://localhost:3000/pair to pair
+# Open http://localhost:3000/pair
 ```
 
 ---
 
-## 📦 Project Structure
+## 📦 Structure
 
 ```
 novaspark-mini/
-├── index.js           # Main entry — starts web server + bot
-├── server.js          # Express web server + /pair pairing UI
-├── handler.js         # Message router
-├── config.js          # All configuration (reads from env vars)
-├── database.js        # Flat-file JSON database
+├── index.js           # Boot: web server + single Baileys socket
+├── server.js          # Express server, /pair UI, /api/pair, /api/status
+├── handler.js         # Command router + keyword auto-replies
+├── config.js          # All settings (reads env vars)
+├── database.js        # Flat JSON database (groups, users)
 ├── render.yaml        # Render deployment manifest
 ├── commands/
-│   ├── free/          # AI, tools, menu
-│   ├── group/         # Group management
-│   └── owner/         # Owner-only commands
+│   ├── free/          # AI, fact, joke, quote, qr, ping, menu
+│   ├── group/         # antilink, welcome, kick, mute, tagall, groupinfo
+│   └── owner/         # botstats, broadcast
 └── utils/
-    ├── api.js         # Free AI endpoints
-    └── session.js     # SESSION_ID encode/decode
+    ├── api.js         # Free AI fallback chain
+    └── session.js     # SESSION_ID encode/decode (optional migration)
 ```
-
----
-
-## 🔗 Auto-Run After Pairing
-
-NovaSpark Mini is designed so that **after you paste the SESSION_ID into Render**:
-
-- Render auto-restarts the service
-- On startup, `index.js` decodes `SESSION_ID` → writes `creds.json`
-- Baileys connects using those credentials
-- **Bot is fully online — no manual steps needed**
-
-If the session ever expires (401), the bot detects it, clears the stale creds, re-decodes from `SESSION_ID`, and reconnects automatically.
 
 ---
 
 ## 🧑‍💻 Credits
 
-Built on [NovaSpark Bot](https://github.com/dev-modder/NovaSpark-Bot) by Dev-Ntando.
+Built on [NovaSpark Bot v9](https://github.com/dev-modder/NovaSpark-Bot) by Dev-Ntando.
 Powered by [@whiskeysockets/baileys](https://github.com/WhiskeySockets/Baileys).

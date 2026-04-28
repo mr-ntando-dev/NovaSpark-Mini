@@ -1,7 +1,7 @@
 ##############################################################
 #  NovaSpark Mini — render.yaml
-#  One-click deploy to Render
-#  Docs: https://render.com/docs/render-yaml
+#  Deploy as a Web Service. Bot pairs via browser at /pair.
+#  No SESSION_ID needed — session saves to disk automatically.
 ##############################################################
 
 services:
@@ -11,22 +11,15 @@ services:
     plan: free
     buildCommand: npm install --omit=dev
     startCommand: node index.js
-
-    # Keep-alive: Render free tier spins down after 15 min of inactivity.
-    # The /health endpoint is pinged automatically to prevent that.
     healthCheckPath: /health
 
     envVars:
       - key: NODE_ENV
         value: production
 
-      # ── Required: paste your SESSION_ID after pairing at /pair ──────────────
-      - key: SESSION_ID
-        sync: false          # do NOT commit to source — set via Render dashboard
-
-      # ── Optional overrides ───────────────────────────────────────────────────
+      # ── Set your number here — everything else is optional ──────────────────
       - key: OWNER_NUMBER
-        value: "263786831091"   # your WhatsApp number, no +, no spaces
+        value: "263786831091"   # your WhatsApp number, no +
 
       - key: OWNER_NAME
         value: "Dev-Ntando"
@@ -45,3 +38,8 @@ services:
 
       - key: AUTO_TYPING
         value: "true"
+
+      # SESSION_ID — only needed if migrating from NovaSpark Bot.
+      # Leave blank for fresh deploys; session is saved automatically after pairing.
+      # - key: SESSION_ID
+      #   sync: false

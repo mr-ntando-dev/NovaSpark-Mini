@@ -1,31 +1,37 @@
 /**
  * ⚡ NovaSpark Mini — Main Entry Point
  *
- * Startup flow:
- *   1. Web server starts immediately (Render health checks need it)
- *   2. If SESSION_ID env var is set → decode creds.json → connect bot
- *   3. If NO SESSION_ID → bot waits; user visits /pair to generate one
- *   4. On disconnect → auto-reconnect with exponential back-off
- *   5. On 401 (session expired) → wipe creds, re-decode SESSION_ID, retry
+ * Pairing flow:
+ *  1. Web server starts (Render needs port open immediately).
+ *  2. Bot socket is created. If creds.json exists → connects straight away.
+ *  3. If NO creds → user visits /pair, enters phone number, gets 8-digit code.
+ *  4. User enters code in WhatsApp → creds.update fires on THIS socket →
+ *     saveCreds writes creds.json → connection becomes "open" → bot is online.
+ *     Zero manual session copying. Zero restart needed.
+ *  5. Disconnect → exponential back-off auto-reconnect.
+ *  6. 401 (session revoked) → clear creds → restart socket → back to step 2/3.
  *
+ * SESSION_ID env var is OPTIONAL (only for migrating an existing session).
  * By Dev-Ntando
  */
 'use strict';
 
-// ── Silence Baileys crypto noise ──────────────────────────────────────────────
 process.env.PUPPETEER_SKIP_DOWNLOAD          = 'true';
 process.env.PUPPETEER_SKIP_CHROMIUM_DOWNLOAD = 'true';
 
-const SUPPRESS = ['sessionentry','prekey','ratchet','_chains','signal protocol',
-                  'chainkey','currentratchet','registrationid','closing session',
-                  'basekeypair','remoteid','pendingprekey','ephemeralkeypair',
-                  'rootkey','indexinfo'];
-const orig = { log: console.log, error: console.error, warn: console.warn };
-const hide = (...a) => a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ').toLowerCase()
-                        .match(new RegExp(SUPPRESS.join('|')));
-console.log   = (...a) => { if (!hide(...a)) orig.log(...a); };
-console.error = (...a) => { if (!hide(...a)) orig.error(...a); };
-console.warn  = (...a) => { if (!hide(...a)) orig.warn(...a); };
+// ── Suppress Baileys crypto noise ─────────────────────────────────────────────
+const SUPPRESS = [
+  'sessionentry','prekey','ratchet','_chains','signal protocol',
+  'chainkey','currentratchet','registrationid','closing session',
+  'basekeypair','remoteid','pendingprekey','ephemeralkeypair',
+  'rootkey','indexinfo',
+];
+const _orig = { log: console.log, error: console.error, warn: console.warn };
+const _hide  = (...a) => a.map(x => typeof x==='string'?x:JSON.stringify(x)).join(' ')
+                           .toLowerCase().match(new RegExp(SUPPRESS.join('|')));
+console.log   = (...a) => { if (!_hide(...a)) _orig.log(...a); };
+console.error = (...a) => { if (!_hide(...a)) _orig.error(...a); };
+console.warn  = (...a) => { if (!_hide(...a)) _orig.warn(...a); };
 
 const pino   = require('pino');
 const {
@@ -34,19 +40,27 @@ const {
   DisconnectReason,
   fetchLatestBaileysVersion,
 } = require('@whiskeysockets/baileys');
-const path    = require('path');
 const fs      = require('fs');
+const path    = require('path');
 const config  = require('./config');
 const handler = require('./handler');
 const { decodeSession, clearSession } = require('./utils/session');
-const { startServer } = require('./server');
 const welcomeMod = require('./commands/group/welcome');
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Banner
+// ── Shared state (read/written by server.js) ──────────────────────────────────
+const botState = {
+  connected:   false,
+  number:      null,
+  socket:      null,
+  // Set by server.js when user submits their phone at /pair
+  // Shape: { phone: string, resolve: fn(code), reject: fn(err) }
+  pairRequest: null,
+};
+module.exports.botState = botState;
+
 // ─────────────────────────────────────────────────────────────────────────────
 function printBanner() {
-  orig.log([
+  _orig.log([
     '',
     '╔══════════════════════════════════════════╗',
     '  ⚡  N O V A S P A R K   M I N I   v' + config.botVersion,
@@ -55,45 +69,41 @@ function printBanner() {
     '',
     `   🤖  Bot    : ${config.botName}`,
     `   ⚡  Prefix : ${config.prefix}`,
-    `   👑  Owner  : ${Array.isArray(config.ownerNumber) ? config.ownerNumber.join(', ') : config.ownerNumber}`,
+    `   👑  Owner  : ${[].concat(config.ownerNumber).join(', ')}`,
     '',
-    '   ⏳ Initialising...',
+    '   ⏳ Starting up...',
     '',
   ].join('\n'));
 }
 
-function printOnline(sock) {
-  const num = sock.user?.id?.split(':')[0] || '?';
-  orig.log([
+function printOnline(num) {
+  _orig.log([
     '',
     '╔══════════════════════════════════════════╗',
     '  ✅  N O V A S P A R K   O N L I N E !',
     '╚══════════════════════════════════════════╝',
     '',
-    `   🤖  Bot    : ${config.botName}`,
     `   📱  Number : +${num}`,
     `   ⚡  Prefix : ${config.prefix}`,
-    `   👑  Owner  : ${Array.isArray(config.ownerNumber) ? config.ownerNumber.join(', ') : config.ownerNumber}`,
     '',
   ].join('\n'));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Bot startup
+// Bot core — one socket for everything (pairing + running)
 // ─────────────────────────────────────────────────────────────────────────────
-let attempt = 0;
+let _attempt = 0;
 
 async function startBot() {
   const sessionDir = path.resolve(config.sessionDir);
   if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true });
 
-  // ── Decode SESSION_ID → creds.json on every cold start (Render wipes disk) ──
+  // Optional: pre-seed creds from SESSION_ID env var (migration use-case only)
   if (config.sessionID) {
     const ok = decodeSession(config.sessionID, sessionDir);
-    if (ok)  orig.log('✅ Session loaded from SESSION_ID env var.');
-    else     orig.warn('⚠️  SESSION_ID decode failed — falling back to QR/pairing.');
-  } else {
-    orig.log('ℹ️  No SESSION_ID set. Visit /pair to generate one, then add it as an env var.');
+    _orig.log(ok
+      ? '✅ Creds pre-seeded from SESSION_ID env var.'
+      : '⚠️  SESSION_ID decode failed — will pair fresh.');
   }
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
@@ -103,7 +113,7 @@ async function startBot() {
     version,
     auth:                state,
     logger:              pino({ level: 'silent' }),
-    printQRInTerminal:   false,      // no QR in logs — use /pair instead
+    printQRInTerminal:   false,
     keepAliveIntervalMs: 15_000,
     connectTimeoutMs:    60_000,
     retryRequestDelayMs: 2_000,
@@ -113,88 +123,88 @@ async function startBot() {
     syncFullHistory:     false,
   });
 
-  // ── Expose socket globally for /api/status ────────────────────────────────
-  global.BOT_SOCKET = sock;
+  // Expose socket so server.js can call sock.requestPairingCode()
+  botState.socket = sock;
 
-  // ── Persist credentials ───────────────────────────────────────────────────
+  // ── Persist creds on every update — this is what keeps the bot alive ───────
   sock.ev.on('creds.update', saveCreds);
 
-  // ── Connection lifecycle ──────────────────────────────────────────────────
+  // ── Connection events ─────────────────────────────────────────────────────
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
 
-    // QR fallback — only if session is totally missing (should not happen on Render)
-    if (qr && !config.sessionID) {
-      orig.log('📱 No SESSION_ID set. Visit /pair for a web pairing UI instead of scanning QR.');
+    // ── If a /pair request is waiting, send the pairing code now ─────────────
+    // We only do this when NOT already registered (no creds yet).
+    if (botState.pairRequest && !state.creds?.registered) {
+      const req = botState.pairRequest;
+      botState.pairRequest = null; // clear immediately to avoid double-request
+      try {
+        await new Promise(r => setTimeout(r, 1500)); // let socket stabilise
+        const code = await sock.requestPairingCode(req.phone);
+        _orig.log(`🔑 Pairing code for +${req.phone}: ${code}`);
+        req.resolve(code);
+      } catch (e) {
+        _orig.error('[Pair] requestPairingCode failed:', e.message);
+        req.reject(e);
+      }
+    }
+
+    if (qr) {
+      _orig.log('📱 QR generated — visit /pair for browser pairing instead.');
     }
 
     if (connection === 'open') {
-      attempt = 0; // reset back-off
-      global.BOT_CONNECTED = true;
-      global.BOT_NUMBER    = sock.user?.id?.split(':')[0] || null;
-      printOnline(sock);
+      _attempt = 0;
+      botState.connected = true;
+      botState.number    = sock.user?.id?.split(':')[0] || null;
+      printOnline(botState.number || '?');
     }
 
     if (connection === 'close') {
-      global.BOT_CONNECTED = false;
+      botState.connected = false;
+      botState.socket    = null;
       const code = lastDisconnect?.error?.output?.statusCode;
 
-      // ── 401: Session revoked / expired ────────────────────────────────────
+      // 401 — session revoked (WhatsApp logged out the device)
       if (code === DisconnectReason.loggedOut) {
-        orig.log('\n🔴 Session closed (401 - logged out).');
+        _orig.log('\n🔴 Session closed (401). Clearing creds, restarting in 3 s...');
         clearSession(sessionDir);
-
-        if (config.sessionID) {
-          orig.log('🔄 Re-decoding SESSION_ID and reconnecting in 8 s...');
-          attempt = 0;
-          setTimeout(startBot, 8000);
-        } else {
-          orig.log('⚠️  No SESSION_ID — cannot auto-recover. Visit /pair to generate a new session.');
-        }
-        return;
-      }
-
-      // ── 515: Restart required (normal after pairing) ──────────────────────
-      if (code === DisconnectReason.restartRequired) {
-        orig.log('🔄 Restart required (515). Reconnecting in 3 s...');
+        _attempt = 0;
         setTimeout(startBot, 3000);
         return;
       }
 
-      // ── All other codes: exponential back-off ─────────────────────────────
-      attempt++;
-      const wait = Math.min(5000 * attempt, 60000); // cap at 60 s
-      orig.log(`\n🔴 Disconnected (code ${code ?? 'unknown'}). Reconnecting in ${wait / 1000}s... (attempt ${attempt})`);
+      // 515 — normal restart required (happens right after successful pairing)
+      if (code === DisconnectReason.restartRequired) {
+        _orig.log('🔄 Restart required — reconnecting in 2 s...');
+        setTimeout(startBot, 2000);
+        return;
+      }
+
+      // Everything else — back-off and retry
+      _attempt++;
+      const wait = Math.min(5000 * _attempt, 60000);
+      _orig.log(`🔴 Disconnected (code ${code ?? 'unknown'}). Retry in ${wait / 1000}s (attempt ${_attempt})`);
       setTimeout(startBot, wait);
     }
   });
 
-  // ── Incoming messages ─────────────────────────────────────────────────────
+  // ── Messages ──────────────────────────────────────────────────────────────
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
     for (const msg of messages) {
       if (!msg.message) continue;
-
-      // Drop pure fromMe messages (bot's own sends) — except owner commands
       if (msg.key.fromMe) {
-        const botNum   = sock.user?.id?.split(':')[0].split('@')[0] || '';
-        const owners   = (Array.isArray(config.ownerNumber) ? config.ownerNumber : [config.ownerNumber])
-                          .map(n => String(n).replace(/\D/g, ''));
-        const prefix   = config.prefix;
-        const body     =
-          msg.message?.conversation ||
-          msg.message?.extendedTextMessage?.text || '';
-        const isCmd    = body.trim().startsWith(prefix);
-        const botIsOwn = owners.includes(botNum.replace(/\D/g, ''));
-        if (!(isCmd && botIsOwn)) continue;
+        const botNum = sock.user?.id?.split(':')[0].split('@')[0] || '';
+        const owners = [].concat(config.ownerNumber).map(n => String(n).replace(/\D/g, ''));
+        const body   = msg.message?.conversation || msg.message?.extendedTextMessage?.text || '';
+        if (!(body.trim().startsWith(config.prefix) && owners.includes(botNum.replace(/\D/g, '')))) continue;
       }
-
-      try { await handler(sock, msg); } catch (e) {
-        orig.error('[Handler]', e.message);
-      }
+      try { await handler(sock, msg); }
+      catch (e) { _orig.error('[Handler]', e.message); }
     }
   });
 
-  // ── Group participant events (welcome/goodbye) ────────────────────────────
+  // ── Group events ──────────────────────────────────────────────────────────
   sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
     if (action === 'add')    await welcomeMod.onJoin(sock, id, participants).catch(() => {});
     if (action === 'remove') await welcomeMod.onLeave(sock, id, participants).catch(() => {});
@@ -202,11 +212,15 @@ async function startBot() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Boot sequence
+// Boot
 // ─────────────────────────────────────────────────────────────────────────────
 printBanner();
-startServer();      // web server first (Render needs port open quickly)
+
+// Web server FIRST — Render marks the deploy failed if the port isn't open fast
+const { startServer } = require('./server');
+startServer();
+
 startBot().catch(e => {
-  orig.error('[Boot] Fatal error:', e);
+  _orig.error('[Boot] Fatal:', e.message);
   process.exit(1);
 });
