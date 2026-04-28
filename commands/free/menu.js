@@ -1,206 +1,205 @@
 /**
- * ⚡ NovaSpark Mini v2.0.0 — Premium Menu
- * .menu / .help / .cmds [category]
- * Categories: ai, tools, group, owner
+ * ⚡ NovaSpark Mini v2.0.0 — CYBER-MD Menu
+ * Image banner + vCard fake-quote. Different layout from NovaSpark-Bot.
  * By Dev-Ntando
  */
 'use strict';
+
+const fs     = require('fs');
+const path   = require('path');
 const config = require('../../config');
 
-function getGreeting() {
-  const tz   = config.timezone || 'Africa/Harare';
-  const hour = new Date(new Date().toLocaleString('en-US', { timeZone: tz })).getHours();
-  if (hour >= 5  && hour < 12) return '🌅 Good Morning';
-  if (hour >= 12 && hour < 17) return '☀️ Good Afternoon';
-  if (hour >= 17 && hour < 21) return '🌆 Good Evening';
+// ── Time greeting ─────────────────────────────────────────────────────────────
+function greeting() {
+  const h = new Date(new Date().toLocaleString('en-US', { timeZone: config.timezone || 'Africa/Harare' })).getHours();
+  if (h >= 5  && h < 12) return '🌅 Good Morning';
+  if (h >= 12 && h < 17) return '☀️ Good Afternoon';
+  if (h >= 17 && h < 21) return '🌆 Good Evening';
   return '🌙 Good Night';
 }
 
+// ── CYBER-MD border set ───────────────────────────────────────────────────────
+const T  = '┏' + '━'.repeat(34) + '┓';
+const B  = '┗' + '━'.repeat(34) + '┛';
+const TM = '┣' + '━'.repeat(34) + '┫';
+const V  = '┃';
+const SL = '·─·─·─·─·─·─·─·─·─·─·─·─·─·─·─·─';
+const DS = '══════════════════════════════════';
+
+// ── Section & command helpers ─────────────────────────────────────────────────
+const sec = (icon, name) => `\n${icon} *〔 ${name} 〕*\n${SL}`;
+const row = (P, main, alias, desc) =>
+  `  ❯ *${P}${main}*${alias ? `  _[${alias}]_` : ''}${desc ? `\n     ↳ _${desc}_` : ''}`;
+const pill = (P, txt) => `  ❯ *${P}${txt}*`;
+
 module.exports = async (sock, msg, args) => {
-  const jid      = msg.key.remoteJid;
-  const sender   = (msg.key.participant || msg.key.remoteJid).split('@')[0].split(':')[0];
-  const P        = config.prefix;
-  const greeting = getGreeting();
-  const up       = process.uptime();
-  const upStr    = `${Math.floor(up/3600)}h ${Math.floor((up%3600)/60)}m ${Math.floor(up%60)}s`;
-  const memMB    = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
-  const now      = new Date().toLocaleString('en-ZA', {
+  const jid    = msg.key.remoteJid;
+  const sender = (msg.key.participant || msg.key.remoteJid).split('@')[0].split(':')[0];
+  const P      = config.prefix;
+  const sub    = (args[0] || '').toLowerCase();
+  const up     = process.uptime();
+  const upStr  = `${Math.floor(up/3600)}h ${Math.floor((up%3600)/60)}m ${Math.floor(up%60)}s`;
+  const memMB  = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
+  const now    = new Date().toLocaleString('en-ZA', {
     timeZone: config.timezone || 'Africa/Harare',
     weekday: 'short', month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit', hour12: false,
   });
 
-  const TOP  = '╔' + '═'.repeat(36) + '╗';
-  const MID  = '╠' + '═'.repeat(36) + '╣';
-  const BOT  = '╚' + '═'.repeat(36) + '╝';
-  const SEP  = '┄'.repeat(36);
-  const LINE = '━'.repeat(36);
-  const c    = (cmd, desc) => `  ╰┈➤ *${P}${cmd}*${desc ? `  — _${desc}_` : ''}`;
-  const sec  = (emo, title) => `\n${emo} *${title}*\n${SEP}`;
+  // ── vCard fake-quote (NEON-MD style sender display) ───────────────────────────
+  const fakeQuote = {
+    key: { fromMe: false, participant: '0@s.whatsapp.net', remoteJid: 'status@broadcast' },
+    message: {
+      contactMessage: {
+        displayName: config.botName || 'NovaSpark Mini',
+        vcard: [
+          'BEGIN:VCARD', 'VERSION:3.0',
+          `FN:${config.botName || 'NovaSpark Mini'}`,
+          `ORG:⚡ NovaSpark Mini;`,
+          `TEL;type=CELL;type=VOICE;waid=${config.ownerNumber[0] || '263786831091'}:+${config.ownerNumber[0] || '263786831091'}`,
+          'END:VCARD',
+        ].join('\n'),
+      },
+    },
+  };
 
-  const sub = (args[0] || '').toLowerCase();
-
-  // ── Submenu: AI ──────────────────────────────────────────────────────────────
+  // ── Submenus ──────────────────────────────────────────────────────────────────
   if (sub === 'ai') {
     return sock.sendMessage(jid, { text: [
-      TOP,
-      `║  🤖  A I   C O M M A N D S`,
-      BOT, '',
-      c('ask <question>',  'Ask AI anything'),
-      c('ai <question>',   'Alias for .ask'),
-      c('chat <message>',  'Casual conversation'),
-      c('gpt <question>',  'GPT-style response'),
-      '',
-      `_${P}menu to return to main menu_`,
+      T, `${V}  🤖  *A I   C O M M A N D S*`, `${V}  ⚡ ${config.botName} v${config.botVersion}`, B, '',
+      row(P, 'ask <question>', 'ai · chat · gpt', 'Ask Nova AI anything'),
+      '', `  💡 _Just type any question — Nova answers!_`, '', DS,
+      `_← ${P}menu  ·  ${P}menu dl  ·  ${P}menu tools_`,
     ].join('\n') }, { quoted: msg });
   }
 
-  // ── Submenu: Tools ────────────────────────────────────────────────────────────
-  if (sub === 'tools') {
-    return sock.sendMessage(jid, { text: [
-      TOP,
-      `║  🔧  T O O L S   &   U T I L S`,
-      BOT, '',
-      c('ping',              'Bot latency & uptime'),
-      c('calc <expr>',       'Calculator'),
-      c('toss',              'Flip a coin'),
-      c('8ball <question>',  'Magic 8-ball'),
-      c('time [zone]',       'Current time'),
-      c('weather <city>',    'Live weather'),
-      c('fact',              'Random fun fact'),
-      c('joke',              'Random joke'),
-      c('quote',             'Motivational quote'),
-      c('define <word>',     'Dictionary lookup'),
-      c('tr <lang> <text>',  'Translate text'),
-      c('qr <text>',         'Generate QR code'),
-      '',
-      `_${P}menu to return to main menu_`,
-    ].join('\n') }, { quoted: msg });
-  }
-
-  // ── Submenu: Downloads ────────────────────────────────────────────────────────
   if (sub === 'dl' || sub === 'downloads' || sub === 'download') {
     return sock.sendMessage(jid, { text: [
-      TOP,
-      `║  📥  D O W N L O A D S`,
-      BOT, '',
-      c('tiktok <url>',   'TikTok video (no watermark)'),
-      c('tt <url>',       'Alias for tiktok'),
-      c('song <name/url>','YouTube audio (MP3)'),
-      c('play <name/url>','Alias for song'),
-      c('video <name/url>','YouTube video (MP4)'),
-      c('ytvideo <url>',  'Alias for video'),
-      c('ig <url>',       'Instagram posts/reels/stories'),
-      c('fb <url>',       'Facebook video HD/SD'),
-      c('pin <url>',      'Pinterest image/video'),
-      '',
-      `💡 _Or just paste any link — bot auto-downloads it!_`,
-      '',
-      `_${P}menu to return to main menu_`,
+      T, `${V}  📥  *D O W N L O A D S*`, `${V}  ⚡ ${config.botName} v${config.botVersion}`, B, '',
+      row(P, 'tiktok <url>',     'tt · ttdl',           'TikTok no-watermark video'),
+      row(P, 'song <name/url>',  'play · ytmp3',         'YouTube audio MP3'),
+      row(P, 'video <name/url>', 'ytmp4 · ytvideo',      'YouTube video MP4'),
+      row(P, 'ig <url>',         'insta · igdl · reels', 'Instagram posts and reels'),
+      row(P, 'fb <url>',         'fbdl · facebook',      'Facebook video HD/SD'),
+      row(P, 'pin <url>',        'pindl · pinterest',    'Pinterest image/video'),
+      '', `  ⚡ _Or just paste any link — auto-downloaded!_`, '', DS,
+      `_← ${P}menu  ·  ${P}menu ai  ·  ${P}menu group_`,
     ].join('\n') }, { quoted: msg });
   }
 
-  // ── Submenu: Group ────────────────────────────────────────────────────────────
+  if (sub === 'tools') {
+    return sock.sendMessage(jid, { text: [
+      T, `${V}  🔧  *T O O L S   &   U T I L I T I E S*`, `${V}  ⚡ ${config.botName} v${config.botVersion}`, B, '',
+      row(P, 'ping',             '',          'Bot latency and uptime'),
+      row(P, 'calc <expr>',      '',          'Calculator'),
+      row(P, 'toss',             '',          'Flip a coin'),
+      row(P, '8ball <q>',        'eightball', 'Magic 8-ball'),
+      row(P, 'time [zone]',      '',          'Current time'),
+      row(P, 'weather <city>',   '',          'Live weather'),
+      row(P, 'fact',             '',          'Random fun fact'),
+      row(P, 'joke',             '',          'Random joke'),
+      row(P, 'quote',            '',          'Motivational quote'),
+      row(P, 'define <word>',    '',          'Dictionary lookup'),
+      row(P, 'tr <lang> <text>', 'translate', 'Translate text'),
+      row(P, 'qr <text>',        '',          'Generate QR code'),
+      '', DS, `_← ${P}menu  ·  ${P}menu dl  ·  ${P}menu group_`,
+    ].join('\n') }, { quoted: msg });
+  }
+
   if (sub === 'group') {
     return sock.sendMessage(jid, { text: [
-      TOP,
-      `║  🛡️  G R O U P   C O M M A N D S`,
-      BOT, '',
-      c('antilink on/off',     'Block WA group links'),
-      c('antiword on/off',     'Filter bad language'),
-      c('welcome on/off',      'Welcome new members'),
-      c('goodbye on/off',      'Goodbye messages'),
-      c('setwelcome <msg>',    'Custom welcome message'),
-      c('rules',               'Show group rules'),
-      c('setrules <rules>',    'Set group rules'),
-      c('kick @user',          'Remove a member'),
-      c('promote @user',       'Make someone admin'),
-      c('demote @user',        'Remove admin rights'),
-      c('mute',                'Mute the group'),
-      c('unmute',              'Unmute the group'),
-      c('tagall [msg]',        'Mention all members'),
-      c('groupinfo',           'Group statistics'),
-      c('warn @user [reason]', 'Issue a warning'),
-      c('warnings @user',      'Check warnings'),
-      c('resetwarn @user',     'Clear user warnings'),
-      c('clearwarn',           'Clear all warnings'),
-      '',
-      `_${P}menu to return to main menu_`,
+      T, `${V}  🛡️  *G R O U P   M A N A G E M E N T*`, `${V}  ⚡ ${config.botName} v${config.botVersion}`, B, '',
+      row(P, 'antilink on/off',      '', 'Block WhatsApp group links'),
+      row(P, 'antiword on/off',      '', 'Filter banned words'),
+      row(P, 'antiword add <word>',  '', 'Add to banned word list'),
+      row(P, 'welcome on/off',       '', 'Welcome new members'),
+      row(P, 'goodbye on/off',       '', 'Goodbye messages'),
+      row(P, 'setwelcome <msg>',     '', 'Custom welcome text'),
+      row(P, 'rules',                '', 'Show group rules'),
+      row(P, 'setrules <rules>',     '', 'Set group rules'),
+      row(P, 'kick @user',           '', 'Remove a member'),
+      row(P, 'promote @user',        '', 'Make admin'),
+      row(P, 'demote @user',         '', 'Remove admin'),
+      row(P, 'mute / unmute',        '', 'Toggle group mute'),
+      row(P, 'tagall [msg]', 'everyone · tag', 'Mention all members'),
+      row(P, 'groupinfo',            '', 'Group statistics'),
+      row(P, 'warn @user',           '', 'Issue a warning'),
+      row(P, 'warnings @user',       '', 'Check warnings'),
+      row(P, 'resetwarn @user',      '', 'Clear warnings'),
+      '', DS, `_← ${P}menu  ·  ${P}menu tools  ·  ${P}menu owner_`,
     ].join('\n') }, { quoted: msg });
   }
 
-  // ── Submenu: Owner ────────────────────────────────────────────────────────────
   if (sub === 'owner') {
     return sock.sendMessage(jid, { text: [
-      TOP,
-      `║  👑  O W N E R   C O M M A N D S`,
-      BOT, '',
-      c('botstats',         'Full runtime stats'),
-      c('broadcast <msg>', 'Send to all groups'),
-      c('bc <msg>',        'Alias for broadcast'),
-      c('botowner',        'Bot owner info'),
-      c('setname <name>',  'Change bot display name'),
-      c('shutdown',        'Power off the bot'),
-      c('waprotect on|off','🛡️ Toggle WA protection'),
-      c('lock',            '🔒 Enable WA protection'),
-      c('unlock',          '🔓 Disable WA protection'),
-      '',
-      `_${P}menu to return to main menu_`,
+      T, `${V}  👑  *O W N E R   C O M M A N D S*`, `${V}  ⚡ ${config.botName} v${config.botVersion}`, B, '',
+      row(P, 'botstats',        'stats',         'Full runtime stats'),
+      row(P, 'broadcast <msg>', 'bc',            'Send to all groups'),
+      row(P, 'botowner',        '',              'Bot owner info'),
+      row(P, 'setname <name>',  '',              'Change bot display name'),
+      row(P, 'shutdown',        '',              'Power off the bot'),
+      row(P, 'waprotect on/off','lock · unlock', 'WA Protection mode'),
+      '', DS, `_← ${P}menu  ·  ${P}menu group_`,
     ].join('\n') }, { quoted: msg });
   }
 
-  // ── Main Menu ─────────────────────────────────────────────────────────────────
-  const text = [
-    TOP,
-    `║  ⚡  N O V A S P A R K   M I N I  v${config.botVersion}  ⚡`,
-    `║        By Dev-Ntando`,
-    MID,
-    `║  ${greeting}, *+${sender}*!`,
-    BOT,
-    '',
+  // ── Main Menu (image + caption) ───────────────────────────────────────────────
+  const caption = [
+    T,
+    `${V}  ⚡ *N O V A S P A R K   M I N I*`,
+    `${V}  v${config.botVersion} · Multi-Device · 2026`,
+    TM,
+    `${V}  ${greeting()}, *+${sender}*`,
+    B, '',
     `> 🕐 ${now}`,
-    `> ⏱️ Uptime: *${upStr}*   💾 *${memMB} MB*`,
-    LINE,
-
+    `> ⚡ Uptime: *${upStr}*  ·  💾 ${memMB} MB`,
+    `> 🤖 Nova AI  ·  📌 Prefix: *${P}*`,
+    '', DS,
     sec('🤖', 'A I'),
-    c('ask / ai / chat / gpt'),
-
-    sec('🔧', 'T O O L S   &   U T I L I T I E S'),
-    c('ping'),
-    c('calc   toss   8ball'),
-    c('time   weather'),
-    c('fact   joke   quote'),
-    c('define   tr   qr'),
-
+    pill(P, 'ask / ai / chat / gpt  <question>'),
+    `     ↳ _Ask Nova anything_`,
     sec('📥', 'D O W N L O A D S'),
-    c('tiktok / tt'),
-    c('song / play / ytmp3'),
-    c('video / ytvideo / ytmp4'),
-    c('ig / insta / igdl / reels'),
-    c('fb / fbdl / facebook'),
-    c('pin / pindl / pinterest'),
-    `  ╰┈➤ _💡 Or just paste any link — auto-downloads!_`,
-
-    sec('🛡️', 'G R O U P   M A N A G E M E N T'),
-    c('antilink   antiword'),
-    c('welcome   goodbye   setwelcome'),
-    c('rules   setrules'),
-    c('kick   promote   demote'),
-    c('mute   unmute   tagall'),
-    c('groupinfo'),
-    c('warn   warnings   resetwarn   clearwarn'),
-
+    pill(P, 'tiktok / tt  <url>'),
+    pill(P, 'song / play  <name or url>'),
+    pill(P, 'video / ytmp4  <name or url>'),
+    pill(P, 'ig / fb / pin  <url>'),
+    `     ↳ _Or paste any link — auto-downloads!_`,
+    sec('🔧', 'T O O L S'),
+    pill(P, 'ping  ·  calc  ·  toss  ·  8ball'),
+    pill(P, 'time  ·  weather  ·  define  ·  tr  ·  qr'),
+    pill(P, 'fact  ·  joke  ·  quote'),
+    sec('🛡️', 'G R O U P'),
+    pill(P, 'antilink  ·  antiword  ·  welcome'),
+    pill(P, 'kick  ·  promote  ·  demote  ·  mute'),
+    pill(P, 'tagall  ·  groupinfo  ·  warn'),
     sec('👑', 'O W N E R'),
-    c('botstats   broadcast   bc'),
-    c('botowner   setname   shutdown'),
-
-    LINE,
+    pill(P, 'botstats  ·  broadcast  ·  shutdown'),
+    pill(P, 'waprotect  ·  setname  ·  botowner'),
+    '', DS, '',
+    `📂 *${P}menu ai*  ·  *${P}menu dl*  ·  *${P}menu tools*`,
+    `   *${P}menu group*  ·  *${P}menu owner*`,
     '',
-    `📌 *Prefix:* \`${P}\`   *Bot:* ${config.botName}`,
-    `📂 ${P}menu ai  ·  ${P}menu dl  ·  ${P}menu tools  ·  ${P}menu group  ·  ${P}menu owner`,
-    '',
-    `_⚡ NovaSpark Mini v${config.botVersion} — Dev-Ntando_`,
+    `_⚡ NovaSpark Mini v${config.botVersion} — by Dev-Ntando_`,
   ].join('\n');
 
-  await sock.sendMessage(jid, { text }, { quoted: msg });
+  // ── Load menu image ──────────────────────────────────────────────────────────
+  let imageSource = null;
+  const assetsDir = path.resolve(__dirname, '../../assets');
+  for (const fname of ['menu_image.jpg', 'menu_image.jpeg', 'menu_image.png']) {
+    const fp = path.join(assetsDir, fname);
+    if (fs.existsSync(fp)) { imageSource = { image: fs.readFileSync(fp) }; break; }
+  }
+  if (!imageSource) {
+    const envUrl = process.env.MENU_IMAGE_URL || config.menuImageUrl;
+    imageSource = envUrl
+      ? { image: { url: envUrl } }
+      : { image: { url: 'https://i.imgur.com/4M7IWwP.jpeg' } };
+  }
+
+  // ── Send image + caption quoted via vCard ─────────────────────────────────────
+  try {
+    await sock.sendMessage(jid, { ...imageSource, caption }, { quoted: fakeQuote });
+  } catch {
+    await sock.sendMessage(jid, { text: caption }, { quoted: msg });
+  }
 };
