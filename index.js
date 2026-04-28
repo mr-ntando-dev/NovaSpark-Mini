@@ -1,17 +1,13 @@
 /**
- * ⚡ NovaSpark Mini — Main Entry Point
+ * ⚡ NovaSpark Mini v2.0.0 — Main Entry Point
  *
- * Pairing flow:
- *  1. Web server starts (Render needs port open immediately).
- *  2. Bot socket is created. If creds.json exists → connects straight away.
- *  3. If NO creds → user visits /pair, enters phone number, gets 8-digit code.
- *  4. User enters code in WhatsApp → creds.update fires on THIS socket →
- *     saveCreds writes creds.json → connection becomes "open" → bot is online.
- *     Zero manual session copying. Zero restart needed.
- *  5. Disconnect → exponential back-off auto-reconnect.
- *  6. 401 (session revoked) → clear creds → restart socket → back to step 2/3.
+ * Auto-features:
+ *  - Auto-read, auto-typing, auto-react ⚡
+ *  - Auto-status view (silently views all statuses)
+ *  - Auto-welcome & auto-goodbye on join/leave
+ *  - Auto-promote/demote notifications in group
+ *  - Anti-spam flood detection
  *
- * SESSION_ID env var is OPTIONAL (only for migrating an existing session).
  * By Dev-Ntando
  */
 'use strict';
@@ -27,11 +23,14 @@ const SUPPRESS = [
   'rootkey','indexinfo',
 ];
 const _orig = { log: console.log, error: console.error, warn: console.warn };
-const _hide  = (...a) => a.map(x => typeof x==='string'?x:JSON.stringify(x)).join(' ')
-                           .toLowerCase().match(new RegExp(SUPPRESS.join('|')));
-console.log   = (...a) => { if (!_hide(...a)) _orig.log(...a); };
-console.error = (...a) => { if (!_hide(...a)) _orig.error(...a); };
-console.warn  = (...a) => { if (!_hide(...a)) _orig.warn(...a); };
+const _hide  = function() {
+  var a = Array.prototype.slice.call(arguments);
+  return a.map(function(x) { return typeof x === 'string' ? x : JSON.stringify(x); }).join(' ')
+    .toLowerCase().match(new RegExp(SUPPRESS.join('|')));
+};
+console.log   = function() { if (!_hide.apply(null, arguments)) _orig.log.apply(_orig, arguments); };
+console.error = function() { if (!_hide.apply(null, arguments)) _orig.error.apply(_orig, arguments); };
+console.warn  = function() { if (!_hide.apply(null, arguments)) _orig.warn.apply(_orig, arguments); };
 
 const pino   = require('pino');
 const {
@@ -40,10 +39,10 @@ const {
   DisconnectReason,
   fetchLatestBaileysVersion,
 } = require('@whiskeysockets/baileys');
-const fs      = require('fs');
-const path    = require('path');
-const config  = require('./config');
-const handler = require('./handler');
+const fs         = require('fs');
+const path       = require('path');
+const config     = require('./config');
+const handler    = require('./handler');
 const { decodeSession, clearSession } = require('./utils/session');
 const welcomeMod = require('./commands/group/welcome');
 
@@ -52,8 +51,6 @@ const botState = {
   connected:   false,
   number:      null,
   socket:      null,
-  // Set by server.js when user submits their phone at /pair
-  // Shape: { phone: string, resolve: fn(code), reject: fn(err) }
   pairRequest: null,
 };
 module.exports.botState = botState;
@@ -62,14 +59,19 @@ module.exports.botState = botState;
 function printBanner() {
   _orig.log([
     '',
-    '╔══════════════════════════════════════════╗',
+    '╔════════════════════════════════════════════╗',
     '  ⚡  N O V A S P A R K   M I N I   v' + config.botVersion,
     '     WhatsApp MD Bot · By Dev-Ntando',
-    '╚══════════════════════════════════════════╝',
+    '╚════════════════════════════════════════════╝',
     '',
-    `   🤖  Bot    : ${config.botName}`,
-    `   ⚡  Prefix : ${config.prefix}`,
-    `   👑  Owner  : ${[].concat(config.ownerNumber).join(', ')}`,
+    '   🤖  Bot     : ' + config.botName,
+    '   ⚡  Prefix  : ' + config.prefix,
+    '   👑  Owner   : ' + [].concat(config.ownerNumber).join(', '),
+    '   📖  Auto-Read    : ' + config.autoRead,
+    '   ⌨️   Auto-Typing  : ' + config.autoTyping,
+    '   ⚡  Auto-React   : ' + config.autoReact,
+    '   👁️   Status View  : ' + config.autoStatusView,
+    '   🛡️   Anti-Spam    : ' + config.antiSpam,
     '',
     '   ⏳ Starting up...',
     '',
@@ -79,26 +81,23 @@ function printBanner() {
 function printOnline(num) {
   _orig.log([
     '',
-    '╔══════════════════════════════════════════╗',
+    '╔════════════════════════════════════════════╗',
     '  ✅  N O V A S P A R K   O N L I N E !',
-    '╚══════════════════════════════════════════╝',
+    '╚════════════════════════════════════════════╝',
     '',
-    `   📱  Number : +${num}`,
-    `   ⚡  Prefix : ${config.prefix}`,
+    '   📱  Number : +' + num,
+    '   ⚡  Prefix : ' + config.prefix,
     '',
   ].join('\n'));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Bot core — one socket for everything (pairing + running)
-// ─────────────────────────────────────────────────────────────────────────────
-let _attempt = 0;
+var _attempt = 0;
 
 async function startBot() {
   const sessionDir = path.resolve(config.sessionDir);
   if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true });
 
-  // Optional: pre-seed creds from SESSION_ID env var (migration use-case only)
   if (config.sessionID) {
     const ok = decodeSession(config.sessionID, sessionDir);
     _orig.log(ok
@@ -123,33 +122,26 @@ async function startBot() {
     syncFullHistory:     false,
   });
 
-  // Expose socket so server.js can call sock.requestPairingCode()
   botState.socket = sock;
-
-  // ── Persist creds on every update — this is what keeps the bot alive ───────
   sock.ev.on('creds.update', saveCreds);
 
   // ── Connection events ─────────────────────────────────────────────────────
-  sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+  sock.ev.on('connection.update', async function(update) {
+    var connection = update.connection;
+    var lastDisconnect = update.lastDisconnect;
 
-    // ── If a /pair request is waiting, send the pairing code now ─────────────
-    // We only do this when NOT already registered (no creds yet).
     if (botState.pairRequest && !state.creds?.registered) {
       const req = botState.pairRequest;
-      botState.pairRequest = null; // clear immediately to avoid double-request
+      botState.pairRequest = null;
       try {
-        await new Promise(r => setTimeout(r, 1500)); // let socket stabilise
+        await new Promise(function(r) { setTimeout(r, 1500); });
         const code = await sock.requestPairingCode(req.phone);
-        _orig.log(`🔑 Pairing code for +${req.phone}: ${code}`);
+        _orig.log('🔑 Pairing code for +' + req.phone + ': ' + code);
         req.resolve(code);
       } catch (e) {
         _orig.error('[Pair] requestPairingCode failed:', e.message);
         req.reject(e);
       }
-    }
-
-    if (qr) {
-      _orig.log('📱 QR generated — visit /pair for browser pairing instead.');
     }
 
     if (connection === 'open') {
@@ -164,7 +156,6 @@ async function startBot() {
       botState.socket    = null;
       const code = lastDisconnect?.error?.output?.statusCode;
 
-      // 401 — session revoked (WhatsApp logged out the device)
       if (code === DisconnectReason.loggedOut) {
         _orig.log('\n🔴 Session closed (401). Clearing creds, restarting in 3 s...');
         clearSession(sessionDir);
@@ -172,55 +163,106 @@ async function startBot() {
         setTimeout(startBot, 3000);
         return;
       }
-
-      // 515 — normal restart required (happens right after successful pairing)
       if (code === DisconnectReason.restartRequired) {
         _orig.log('🔄 Restart required — reconnecting in 2 s...');
         setTimeout(startBot, 2000);
         return;
       }
-
-      // Everything else — back-off and retry
       _attempt++;
       const wait = Math.min(5000 * _attempt, 60000);
-      _orig.log(`🔴 Disconnected (code ${code ?? 'unknown'}). Retry in ${wait / 1000}s (attempt ${_attempt})`);
+      _orig.log('🔴 Disconnected (code ' + (code || 'unknown') + '). Retry in ' + (wait / 1000) + 's (attempt ' + _attempt + ')');
       setTimeout(startBot, wait);
     }
   });
 
-  // ── Messages ──────────────────────────────────────────────────────────────
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+  // ── Messages ───────────────────────────────────────────────────────────────
+  sock.ev.on('messages.upsert', async function(obj) {
+    var messages = obj.messages;
+    var type     = obj.type;
     if (type !== 'notify') return;
+
     for (const msg of messages) {
       if (!msg.message) continue;
+
+      // ── Auto-status view ────────────────────────────────────────────────────
+      if (config.autoStatusView && msg.key.remoteJid === 'status@broadcast') {
+        try { await sock.readMessages([msg.key]); } catch {}
+        continue;
+      }
+
+      // Skip own non-owner messages
       if (msg.key.fromMe) {
         const botNum = sock.user?.id?.split(':')[0].split('@')[0] || '';
-        const owners = [].concat(config.ownerNumber).map(n => String(n).replace(/\D/g, ''));
+        const owners = [].concat(config.ownerNumber).map(function(n) { return String(n).replace(/\D/g, ''); });
         const body   = msg.message?.conversation || msg.message?.extendedTextMessage?.text || '';
         if (!(body.trim().startsWith(config.prefix) && owners.includes(botNum.replace(/\D/g, '')))) continue;
       }
+
       try { await handler(sock, msg); }
       catch (e) { _orig.error('[Handler]', e.message); }
     }
   });
 
-  // ── Group events ──────────────────────────────────────────────────────────
-  sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
-    if (action === 'add')    await welcomeMod.onJoin(sock, id, participants).catch(() => {});
-    if (action === 'remove') await welcomeMod.onLeave(sock, id, participants).catch(() => {});
+  // ── Group participant events ───────────────────────────────────────────────
+  sock.ev.on('group-participants.update', async function(obj) {
+    var id           = obj.id;
+    var participants = obj.participants;
+    var action       = obj.action;
+
+    // Welcome / Goodbye
+    if (action === 'add') {
+      await welcomeMod.onJoin(sock, id, participants).catch(function() {});
+    }
+    if (action === 'remove') {
+      await welcomeMod.onLeave(sock, id, participants).catch(function() {});
+    }
+
+    // ── Auto-notify: Promoted to admin ─────────────────────────────────────
+    if (action === 'promote') {
+      for (const jid of participants) {
+        const num = jid.split('@')[0];
+        await sock.sendMessage(id, {
+          text: [
+            '╔══════════════════════════════════╗',
+            '║  ⬆️  A D M I N   U P D A T E    ║',
+            '╚══════════════════════════════════╝',
+            '',
+            '🎉 Congratulations @' + num + '!',
+            'You have been *promoted to admin*. 👮',
+            '',
+            '_Use your powers wisely. ⚡_',
+          ].join('\n'),
+          mentions: [jid],
+        }).catch(function() {});
+      }
+    }
+
+    // ── Auto-notify: Demoted from admin ────────────────────────────────────
+    if (action === 'demote') {
+      for (const jid of participants) {
+        const num = jid.split('@')[0];
+        await sock.sendMessage(id, {
+          text: [
+            '╔══════════════════════════════════╗',
+            '║  ⬇️  A D M I N   U P D A T E    ║',
+            '╚══════════════════════════════════╝',
+            '',
+            '📉 @' + num + ' has been *removed from admin*.',
+          ].join('\n'),
+          mentions: [jid],
+        }).catch(function() {});
+      }
+    }
   });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Boot
-// ─────────────────────────────────────────────────────────────────────────────
 printBanner();
 
-// Web server FIRST — Render marks the deploy failed if the port isn't open fast
 const { startServer } = require('./server');
 startServer();
 
-startBot().catch(e => {
+startBot().catch(function(e) {
   _orig.error('[Boot] Fatal:', e.message);
   process.exit(1);
 });
