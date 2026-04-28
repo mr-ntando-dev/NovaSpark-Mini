@@ -5,11 +5,12 @@
  */
 'use strict';
 
-const config      = require('./config');
-const antilinkMod = require('./commands/group/antilink');
-const antiwordMod = require('./commands/group/antiword');
-const waProtect   = require('./utils/waprotect');
-const antiban     = require('./utils/antiban');
+const config         = require('./config');
+const antilinkMod    = require('./commands/group/antilink');
+const antiwordMod    = require('./commands/group/antiword');
+const waProtect      = require('./utils/waprotect');
+const antiban        = require('./utils/antiban');
+const { detectLink, extractUrl } = require('./utils/autoDownload');
 
 // ── Lazy-load command registry ─────────────────────────────────────────────────
 const COMMANDS = {
@@ -37,6 +38,27 @@ const COMMANDS = {
   define:     () => require('./commands/free/define'),
   tr:         () => require('./commands/free/translate'),
   translate:  () => require('./commands/free/translate'),
+
+  // ── Downloads ─────────────────────────────────────────────────────────────────
+  tiktok:     () => require('./commands/downloads/tiktok'),
+  tt:         () => require('./commands/downloads/tiktok'),
+  ttdl:       () => require('./commands/downloads/tiktok'),
+  song:       () => require('./commands/downloads/ytmp3'),
+  play:       () => require('./commands/downloads/ytmp3'),
+  ytmp3:      () => require('./commands/downloads/ytmp3'),
+  video:      () => require('./commands/downloads/ytmp4'),
+  ytmp4:      () => require('./commands/downloads/ytmp4'),
+  ytvideo:    () => require('./commands/downloads/ytmp4'),
+  ig:         () => require('./commands/downloads/instagram'),
+  insta:      () => require('./commands/downloads/instagram'),
+  igdl:       () => require('./commands/downloads/instagram'),
+  reels:      () => require('./commands/downloads/instagram'),
+  fb:         () => require('./commands/downloads/facebook'),
+  fbdl:       () => require('./commands/downloads/facebook'),
+  facebook:   () => require('./commands/downloads/facebook'),
+  pin:        () => require('./commands/downloads/pinterest'),
+  pindl:      () => require('./commands/downloads/pinterest'),
+  pinterest:  () => require('./commands/downloads/pinterest'),
 
   // ── Group Management ─────────────────────────────────────────────────────────
   antilink:   () => require('./commands/group/antilink'),
@@ -206,9 +228,40 @@ async function handler(sock, msg) {
   const spammed = await checkAntiSpam(sock, msg).catch(() => false);
   if (spammed) return;
 
-  // ── Keyword auto-replies (non-command messages) ───────────────────────────────
+  // ── Keyword auto-replies & Auto-Download (non-command messages) ──────────────
   if (!body.startsWith(prefix)) {
     const lower = body.toLowerCase();
+
+    // ── Auto-Download: detect social media links and trigger downloader ──────
+    const platform = detectLink(body);
+    if (platform) {
+      const url = extractUrl(body);
+      if (url) {
+        // Map platform to correct command loader
+        const dlMap = {
+          tiktok:    () => require('./commands/downloads/tiktok'),
+          youtube:   () => require('./commands/downloads/ytmp4'),
+          instagram: () => require('./commands/downloads/instagram'),
+          facebook:  () => require('./commands/downloads/facebook'),
+          pinterest: () => require('./commands/downloads/pinterest'),
+        };
+        const dlLoader = dlMap[platform];
+        if (dlLoader) {
+          if (config.autoReact) {
+            try { await sock.sendMessage(jid, { react: { text: '📥', key: msg.key } }); } catch {}
+          }
+          try {
+            const dlMod = dlLoader();
+            await dlMod(sock, msg, [url], { isOwner: isOwner(msg) });
+          } catch (e) {
+            console.error(`[AutoDL] ${platform} error:`, e.message);
+          }
+          return;
+        }
+      }
+    }
+
+    // ── Keyword auto-replies ─────────────────────────────────────────────────
     for (const pair of config.autoReplyKeywords) {
       if (lower.includes(pair.keyword.toLowerCase())) {
         await antiban.sendHuman(sock, jid, { text: pair.reply }, { quoted: msg });

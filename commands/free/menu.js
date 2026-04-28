@@ -78,6 +78,28 @@ module.exports = async (sock, msg, args) => {
     ].join('\n') }, { quoted: msg });
   }
 
+  // ── Submenu: Downloads ────────────────────────────────────────────────────────
+  if (sub === 'dl' || sub === 'downloads' || sub === 'download') {
+    return sock.sendMessage(jid, { text: [
+      TOP,
+      `║  📥  D O W N L O A D S`,
+      BOT, '',
+      c('tiktok <url>',   'TikTok video (no watermark)'),
+      c('tt <url>',       'Alias for tiktok'),
+      c('song <name/url>','YouTube audio (MP3)'),
+      c('play <name/url>','Alias for song'),
+      c('video <name/url>','YouTube video (MP4)'),
+      c('ytvideo <url>',  'Alias for video'),
+      c('ig <url>',       'Instagram posts/reels/stories'),
+      c('fb <url>',       'Facebook video HD/SD'),
+      c('pin <url>',      'Pinterest image/video'),
+      '',
+      `💡 _Or just paste any link — bot auto-downloads it!_`,
+      '',
+      `_${P}menu to return to main menu_`,
+    ].join('\n') }, { quoted: msg });
+  }
+
   // ── Submenu: Group ────────────────────────────────────────────────────────────
   if (sub === 'group') {
     return sock.sendMessage(jid, { text: [
@@ -150,6 +172,15 @@ module.exports = async (sock, msg, args) => {
     c('fact   joke   quote'),
     c('define   tr   qr'),
 
+    sec('📥', 'D O W N L O A D S'),
+    c('tiktok / tt'),
+    c('song / play / ytmp3'),
+    c('video / ytvideo / ytmp4'),
+    c('ig / insta / igdl / reels'),
+    c('fb / fbdl / facebook'),
+    c('pin / pindl / pinterest'),
+    `  ╰┈➤ _💡 Or just paste any link — auto-downloads!_`,
+
     sec('🛡️', 'G R O U P   M A N A G E M E N T'),
     c('antilink   antiword'),
     c('welcome   goodbye   setwelcome'),
@@ -166,7 +197,7 @@ module.exports = async (sock, msg, args) => {
     LINE,
     '',
     `📌 *Prefix:* \`${P}\`   *Bot:* ${config.botName}`,
-    `📂 ${P}menu ai  ·  ${P}menu tools  ·  ${P}menu group  ·  ${P}menu owner`,
+    `📂 ${P}menu ai  ·  ${P}menu dl  ·  ${P}menu tools  ·  ${P}menu group  ·  ${P}menu owner`,
     '',
     `_⚡ NovaSpark Mini v${config.botVersion} — Dev-Ntando_`,
   ].join('\n');
