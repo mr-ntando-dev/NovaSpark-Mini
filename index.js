@@ -43,6 +43,7 @@ const fs         = require('fs');
 const path       = require('path');
 const config     = require('./config');
 const handler    = require('./handler');
+const antiban    = require('./utils/antiban');
 const { decodeSession, clearSession } = require('./utils/session');
 const welcomeMod = require('./commands/group/welcome');
 
@@ -108,18 +109,13 @@ async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
   const { version }          = await fetchLatestBaileysVersion();
 
+  // ── Anti-ban: merge realistic socket fingerprint options ─────────────────────
   const sock = makeWASocket({
     version,
-    auth:                state,
-    logger:              pino({ level: 'silent' }),
-    printQRInTerminal:   false,
-    keepAliveIntervalMs: 15_000,
-    connectTimeoutMs:    60_000,
-    retryRequestDelayMs: 2_000,
-    maxMsgRetryCount:    5,
-    emitOwnEvents:       false,
-    markOnlineonConnect: true,
-    syncFullHistory:     false,
+    auth:              state,
+    logger:            pino({ level: 'silent' }),
+    printQRInTerminal: false,
+    ...antiban.socketOptions(),  // browser tag, keep-alive, retries, timeouts
   });
 
   botState.socket = sock;
@@ -169,8 +165,8 @@ async function startBot() {
         return;
       }
       _attempt++;
-      const wait = Math.min(5000 * _attempt, 60000);
-      _orig.log('🔴 Disconnected (code ' + (code || 'unknown') + '). Retry in ' + (wait / 1000) + 's (attempt ' + _attempt + ')');
+      const wait = antiban.reconnectDelay(_attempt);
+      _orig.log('🔴 Disconnected (code ' + (code || 'unknown') + '). Retry in ' + (wait / 1000).toFixed(1) + 's (attempt ' + _attempt + ')');
       setTimeout(startBot, wait);
     }
   });

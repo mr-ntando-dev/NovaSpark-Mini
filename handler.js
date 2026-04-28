@@ -9,6 +9,7 @@ const config      = require('./config');
 const antilinkMod = require('./commands/group/antilink');
 const antiwordMod = require('./commands/group/antiword');
 const waProtect   = require('./utils/waprotect');
+const antiban     = require('./utils/antiban');
 
 // ── Lazy-load command registry ─────────────────────────────────────────────────
 const COMMANDS = {
@@ -67,10 +68,7 @@ const COMMANDS = {
   botowner:   () => require('./commands/owner/botowner'),
   shutdown:   () => require('./commands/owner/shutdown'),
   setname:    () => require('./commands/owner/setname'),
-  waprotect:  () => require('./commands/owner/waprotect'),
-  wap:        () => require('./commands/owner/waprotect'),
-  lock:       () => require('./commands/owner/waprotect'),
-  unlock:     () => require('./commands/owner/waprotect'),
+  // NOTE: WA Protection is admin-panel-only — no WhatsApp commands
 };
 
 // ── Anti-spam tracker ──────────────────────────────────────────────────────────
@@ -158,19 +156,44 @@ async function handler(sock, msg) {
   const sender = getSender(msg);
   const prefix = config.prefix;
 
-  // ── Auto-read ────────────────────────────────────────────────────────────────
+  // ── Auto-read (with jitter to avoid robot-scan fingerprint) ─────────────────
   if (config.autoRead) {
-    try { await sock.readMessages([msg.key]); } catch {}
+    try { await antiban.readWithJitter(sock, [msg.key]); } catch {}
   }
 
-  // ── WA Protection — block all non-owner messages when active ─────────────────
-  if (waProtect.isActive() && !isOwner(msg)) {
-    try {
-      await sock.sendMessage(jid, {
-        text: '🛡️ *WA Protection is ON.*\nThis bot is currently locked by the admin.\nOnly the bot owner can use commands right now.',
-      }, { quoted: msg });
-    } catch {}
-    return;
+  // ── WA Protection Gate — ALL modes enforced here (admin-panel-only) ──────────
+  {
+    const isGroup  = jid?.endsWith('@g.us');
+    const action   = waProtect.gate(jid, sender, isOwner(msg), isGroup);
+
+    if (action === 'block' || action === 'silent') return; // drop silently
+
+    if (action === 'lock') {
+      try {
+        await antiban.sendHuman(sock, jid, {
+          text: '🛡️ *This bot is currently locked.*\nThe admin has enabled WA Protection.\nCommands and auto-replies are disabled for non-owner users.',
+        }, { quoted: msg });
+      } catch {}
+      return;
+    }
+
+    if (action === 'grouponly') {
+      try {
+        await antiban.sendHuman(sock, jid, {
+          text: '👥 *Group chats only.*\nThis bot only responds in group chats.\nPlease add it to a group to use it.',
+        }, { quoted: msg });
+      } catch {}
+      return;
+    }
+
+    if (action === 'ratelimit') {
+      try {
+        await antiban.sendHuman(sock, jid, {
+          text: '⏱️ *Slow down!*\nYou are sending messages too fast.\nPlease wait a moment before trying again.',
+        }, { quoted: msg });
+      } catch {}
+      return;
+    }
   }
 
   // ── Anti-link ────────────────────────────────────────────────────────────────
@@ -188,7 +211,7 @@ async function handler(sock, msg) {
     const lower = body.toLowerCase();
     for (const pair of config.autoReplyKeywords) {
       if (lower.includes(pair.keyword.toLowerCase())) {
-        await sock.sendMessage(jid, { text: pair.reply }, { quoted: msg });
+        await antiban.sendHuman(sock, jid, { text: pair.reply }, { quoted: msg });
         return;
       }
     }
@@ -209,18 +232,15 @@ async function handler(sock, msg) {
     } catch {}
   }
 
-  // ── Auto-typing indicator ─────────────────────────────────────────────────────
-  if (config.autoTyping) {
-    try { await sock.sendPresenceUpdate('composing', jid); } catch {}
-  }
+  // ── antiban handles typing presence — skip manual composing here ─────────────
 
   // ── Load & execute ────────────────────────────────────────────────────────────
   try {
     const mod = loader();
-    await mod(sock, msg, args, { isOwner: isOwner(msg), isAdmin: isAdmin.bind(null, sock, jid), isBotAdmin: isBotAdmin.bind(null, sock, jid), cmd });
+    await mod(sock, msg, args, { isOwner: isOwner(msg), isAdmin: isAdmin.bind(null, sock, jid), isBotAdmin: isBotAdmin.bind(null, sock, jid), cmd, sendHuman: antiban.sendHuman.bind(antiban) });
   } catch (e) {
     console.error(`[Handler] Error in .${cmd}:`, e.message);
-    await sock.sendMessage(jid, {
+    await antiban.sendHuman(sock, jid, {
       text: `❌ *Error running* \`${prefix}${cmd}\`\n\n_${e.message}_`,
     }, { quoted: msg }).catch(() => {});
   } finally {

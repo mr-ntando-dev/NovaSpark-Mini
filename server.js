@@ -386,16 +386,7 @@ app.get('/admin', requireAdmin, (req, res) => {
   res.send(adminDashboardHTML(botState));
 });
 
-// POST /admin/api/waprotect — toggle WA protection
-app.post('/admin/api/waprotect', requireAdmin, (req, res) => {
-  const { action } = req.body;
-  if (action === 'enable')       waProtect.enable();
-  else if (action === 'disable') waProtect.disable();
-  else                           waProtect.toggle();
-  res.json({ waProtect: waProtect.isActive() });
-});
-
-// GET /admin/api/status — JSON status for dashboard JS polling
+// ── /admin/api/status — full status JSON for polling ─────────────────────────
 app.get('/admin/api/status', requireAdmin, (req, res) => {
   const { botState } = require('./index');
   res.json({
@@ -403,11 +394,47 @@ app.get('/admin/api/status', requireAdmin, (req, res) => {
     number:     botState.number,
     uptime:     Math.floor(process.uptime()),
     started:    new Date(START).toISOString(),
-    waProtect:  waProtect.isActive(),
     bot:        config.botName,
     version:    config.botVersion,
+    protect:    waProtect.getAll(),
   });
 });
+
+// ── /admin/api/protect — GET all protect settings ─────────────────────────────
+app.get('/admin/api/protect', requireAdmin, (req, res) => {
+  res.json(waProtect.getAll());
+});
+
+// ── /admin/api/protect — PATCH (partial update any setting) ──────────────────
+app.patch('/admin/api/protect', requireAdmin, (req, res) => {
+  const allowed = ['waProtect','silentMode','groupOnly','rateLimit','scheduleEnabled','scheduleOnHour','scheduleOffHour'];
+  const patch = {};
+  for (const k of allowed) {
+    if (req.body[k] !== undefined) patch[k] = req.body[k];
+  }
+  waProtect.set(patch);
+  res.json({ ok: true, protect: waProtect.getAll() });
+});
+
+// ── /admin/api/protect/allowlist — manage allow list ─────────────────────────
+app.post('/admin/api/protect/allowlist', requireAdmin, (req, res) => {
+  const { action, jid } = req.body;
+  if (!jid) return res.status(400).json({ error: 'jid required' });
+  if (action === 'add')    waProtect.addAllow(jid);
+  if (action === 'remove') waProtect.removeAllow(jid);
+  res.json({ ok: true, allowList: waProtect.getAllowList() });
+});
+
+// ── /admin/api/protect/blocklist — manage block list ─────────────────────────
+app.post('/admin/api/protect/blocklist', requireAdmin, (req, res) => {
+  const { action, jid } = req.body;
+  if (!jid) return res.status(400).json({ error: 'jid required' });
+  if (action === 'add')    waProtect.addBlock(jid);
+  if (action === 'remove') waProtect.removeBlock(jid);
+  res.json({ ok: true, blockList: waProtect.getBlockList() });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ADMIN HTML
@@ -462,60 +489,92 @@ function adminLoginHTML(errorMsg, next) {
 }
 
 function adminDashboardHTML(botState) {
-  const protectOn = waProtect.isActive();
+  const p = waProtect.getAll();
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>Admin Panel — NovaSpark Mini</title>
+  <title>Admin — NovaSpark Mini</title>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0a0a0a;color:#e0e0e0;min-height:100vh;padding:0}
-    nav{background:#111;border-bottom:1px solid #1e1e1e;padding:14px 28px;display:flex;align-items:center;justify-content:space-between;gap:12px}
-    .nav-brand{font-size:1.1rem;font-weight:700;background:linear-gradient(135deg,#f0c040,#f08020);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
-    .nav-user{color:#555;font-size:.82rem}
+    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0a0a0a;color:#e0e0e0;min-height:100vh}
+    nav{background:#111;border-bottom:1px solid #1e1e1e;padding:14px 28px;display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:100}
+    .nav-brand{font-size:1.05rem;font-weight:700;background:linear-gradient(135deg,#f0c040,#f08020);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+    .nav-user{color:#555;font-size:.8rem}
     .logout-btn{background:none;border:1px solid #2a2a2a;color:#888;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:.8rem;transition:all .2s}
-    .logout-btn:hover{border-color:#f0c040;color:#f0c040}
-    main{max-width:900px;margin:0 auto;padding:32px 20px}
-    h2{font-size:1.3rem;color:#ddd;margin-bottom:20px;border-bottom:1px solid #1e1e1e;padding-bottom:10px}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:28px}
-    .stat{background:#141414;border:1px solid #1e1e1e;border-radius:12px;padding:20px 18px}
-    .stat-label{font-size:.76rem;color:#555;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
-    .stat-value{font-size:1.5rem;font-weight:700;color:#f0c040}
-    .stat-value.green{color:#4caf50}
-    .stat-value.red{color:#f44336}
-    .stat-value.muted{color:#888;font-size:1rem}
-    /* WA Protection card */
-    .protect-card{background:#141414;border:1px solid #1e1e1e;border-radius:14px;padding:26px 24px;margin-bottom:28px}
-    .protect-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;margin-bottom:18px}
-    .protect-title{font-size:1.05rem;font-weight:600}
-    .protect-desc{color:#666;font-size:.83rem;margin-top:4px;max-width:520px;line-height:1.5}
-    .protect-status{display:flex;align-items:center;gap:8px;font-size:.85rem}
-    .dot{width:11px;height:11px;border-radius:50%;flex-shrink:0}
-    .dot.on{background:#f44336;box-shadow:0 0 8px #f4433688}
-    .dot.off{background:#4caf50;box-shadow:0 0 8px #4caf5088}
-    .protect-btn{padding:11px 28px;font-weight:700;border:none;border-radius:8px;cursor:pointer;font-size:.92rem;transition:opacity .2s,background .2s}
-    .protect-btn.enable{background:linear-gradient(135deg,#f44336,#b71c1c);color:#fff}
-    .protect-btn.disable{background:linear-gradient(135deg,#4caf50,#1b5e20);color:#fff}
-    .protect-btn:hover{opacity:.85}
-    .protect-btn:disabled{opacity:.45;cursor:not-allowed}
-    .alert{border-radius:8px;padding:12px 16px;font-size:.84rem;margin-top:14px;display:none}
-    .alert.show{display:block}
-    .alert.success{background:#0a200a;border:1px solid #2a5a2a;color:#80e080}
-    .alert.info{background:#1a1a0a;border:1px solid #4a4a10;color:#e0c050}
+    .logout-btn:hover{border-color:#f44336;color:#f44336}
+    main{max-width:960px;margin:0 auto;padding:28px 16px}
+    /* Tabs */
+    .tabs{display:flex;gap:4px;margin-bottom:24px;border-bottom:1px solid #1e1e1e;padding-bottom:0}
+    .tab{padding:10px 18px;background:none;border:none;color:#666;cursor:pointer;font-size:.88rem;border-bottom:2px solid transparent;transition:all .2s;white-space:nowrap}
+    .tab:hover{color:#ddd}
+    .tab.active{color:#f0c040;border-bottom-color:#f0c040}
+    .panel{display:none}.panel.active{display:block}
+    /* Section heading */
+    h2{font-size:1.1rem;color:#ddd;margin-bottom:16px;display:flex;align-items:center;gap:8px}
+    /* Stat grid */
+    .stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:22px}
+    .stat{background:#141414;border:1px solid #1e1e1e;border-radius:10px;padding:16px}
+    .stat-label{font-size:.72rem;color:#555;text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px}
+    .stat-value{font-size:1.3rem;font-weight:700;color:#f0c040}
+    .stat-value.green{color:#4caf50}.stat-value.red{color:#f44336}.stat-value.muted{color:#888;font-size:.95rem}
+    /* Cards */
+    .card{background:#141414;border:1px solid #1e1e1e;border-radius:12px;padding:22px;margin-bottom:16px}
+    .card-title{font-size:.95rem;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:7px}
+    .card-desc{color:#555;font-size:.8rem;margin-bottom:18px;line-height:1.5}
+    /* Toggle row */
+    .toggle-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+    /* Toggle switch */
+    .switch{position:relative;display:inline-block;width:50px;height:26px;flex-shrink:0}
+    .switch input{opacity:0;width:0;height:0}
+    .slider{position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background:#2a2a2a;border-radius:26px;transition:.3s}
+    .slider:before{position:absolute;content:"";height:20px;width:20px;left:3px;bottom:3px;background:#666;border-radius:50%;transition:.3s}
+    input:checked + .slider{background:linear-gradient(135deg,#f0c040,#f08020)}
+    input:checked + .slider:before{transform:translateX(24px);background:#fff}
+    /* Status dot */
+    .dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex-shrink:0}
+    .dot.on{background:#f44336;box-shadow:0 0 7px #f4433688}.dot.off{background:#4caf50;box-shadow:0 0 7px #4caf5088}
+    /* Text input row */
+    .input-row{display:flex;gap:8px;margin-top:10px}
+    .input-row input{flex:1;padding:10px 12px;background:#0e0e0e;border:1px solid #2a2a2a;border-radius:7px;color:#fff;font-size:.88rem;outline:none;transition:border-color .2s}
+    .input-row input:focus{border-color:#f0c040}
+    .btn-sm{padding:10px 16px;font-size:.82rem;font-weight:600;border:none;border-radius:7px;cursor:pointer;transition:opacity .2s;white-space:nowrap}
+    .btn-green{background:#4caf50;color:#fff}.btn-red{background:#f44336;color:#fff}
+    .btn-sm:hover{opacity:.82}
+    /* Tag list */
+    .tag-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;min-height:24px}
+    .tag{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:20px;padding:5px 12px;font-size:.76rem;color:#aaa;display:flex;align-items:center;gap:6px}
+    .tag button{background:none;border:none;color:#666;cursor:pointer;font-size:.82rem;padding:0;transition:color .2s}
+    .tag button:hover{color:#f44336}
+    /* Range + number */
+    .range-row{display:flex;align-items:center;gap:12px;margin-top:10px}
+    .range-row input[type=range]{flex:1;accent-color:#f0c040}
+    .range-val{width:40px;text-align:center;color:#f0c040;font-weight:700;font-size:.95rem}
+    /* Schedule */
+    .hour-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+    .hour-row label{color:#888;font-size:.82rem;white-space:nowrap}
+    .hour-row input[type=number]{width:70px;padding:8px;background:#0e0e0e;border:1px solid #2a2a2a;border-radius:7px;color:#fff;font-size:.88rem;outline:none;text-align:center}
+    .hour-row input:focus{border-color:#f0c040}
+    /* Save button */
+    .save-btn{margin-top:14px;padding:10px 24px;background:linear-gradient(135deg,#f0c040,#f08020);color:#000;font-weight:700;border:none;border-radius:7px;cursor:pointer;font-size:.88rem;transition:opacity .2s}
+    .save-btn:hover{opacity:.85}
+    /* Feedback */
+    .feedback{font-size:.8rem;margin-top:8px;min-height:18px;color:#4caf50}
+    .feedback.err{color:#f44336}
     /* Quick links */
-    .links{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:28px}
-    .qlink{background:#141414;border:1px solid #1e1e1e;border-radius:8px;padding:9px 16px;color:#888;text-decoration:none;font-size:.82rem;transition:all .2s}
+    .qlinks{display:flex;flex-wrap:wrap;gap:8px}
+    .qlink{background:#141414;border:1px solid #1e1e1e;border-radius:7px;padding:8px 14px;color:#888;text-decoration:none;font-size:.8rem;transition:all .2s}
     .qlink:hover{border-color:#f0c040;color:#f0c040}
-    footer{text-align:center;color:#2a2a2a;font-size:.72rem;padding:20px}
+    footer{text-align:center;color:#222;font-size:.7rem;padding:18px}
+    @media(max-width:480px){.tabs{overflow-x:auto}.tab{font-size:.8rem;padding:8px 12px}}
   </style>
 </head>
 <body>
 <nav>
   <span class="nav-brand">⚡ NovaSpark Admin</span>
-  <div style="display:flex;align-items:center;gap:16px">
-    <span class="nav-user" id="navUser">👤 ${config.adminUsername}</span>
+  <div style="display:flex;align-items:center;gap:14px">
+    <span class="nav-user">👤 ${config.adminUsername}</span>
     <form method="POST" action="/admin/logout" style="margin:0">
       <button type="submit" class="logout-btn">🚪 Logout</button>
     </form>
@@ -523,135 +582,332 @@ function adminDashboardHTML(botState) {
 </nav>
 
 <main>
-  <h2>📊 Bot Status</h2>
-  <div class="grid">
-    <div class="stat">
-      <div class="stat-label">Connection</div>
-      <div class="stat-value" id="statConnected">${botState.connected ? '🟢 Online' : '🔴 Offline'}</div>
+  <!-- Tabs -->
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('status',this)">📊 Status</button>
+    <button class="tab" onclick="showTab('lock',this)">🔒 Master Lock</button>
+    <button class="tab" onclick="showTab('modes',this)">🎛️ Modes</button>
+    <button class="tab" onclick="showTab('lists',this)">📋 Lists</button>
+    <button class="tab" onclick="showTab('rate',this)">⏱️ Rate Limit</button>
+    <button class="tab" onclick="showTab('schedule',this)">🕐 Schedule</button>
+    <button class="tab" onclick="showTab('links',this)">🔗 Links</button>
+  </div>
+
+  <!-- ── TAB: Status ── -->
+  <div id="tab-status" class="panel active">
+    <h2>📊 Bot Status</h2>
+    <div class="stat-grid">
+      <div class="stat"><div class="stat-label">Connection</div><div class="stat-value" id="sConn">${botState.connected ? '🟢 Online' : '🔴 Offline'}</div></div>
+      <div class="stat"><div class="stat-label">Phone Number</div><div class="stat-value muted" id="sNum">${botState.number ? '+'+botState.number : '—'}</div></div>
+      <div class="stat"><div class="stat-label">Uptime</div><div class="stat-value muted" id="sUp">—</div></div>
+      <div class="stat"><div class="stat-label">Bot</div><div class="stat-value muted">${config.botName} v${config.botVersion}</div></div>
+      <div class="stat"><div class="stat-label">Master Lock</div><div class="stat-value" id="sLock">${p.waProtect ? '<span style="color:#f44336">🔒 ON</span>' : '<span style="color:#4caf50">🔓 OFF</span>'}</div></div>
+      <div class="stat"><div class="stat-label">Silent Mode</div><div class="stat-value muted" id="sSilent">${p.silentMode ? '🤫 ON' : 'OFF'}</div></div>
+      <div class="stat"><div class="stat-label">Group Only</div><div class="stat-value muted" id="sGroup">${p.groupOnly ? '👥 ON' : 'OFF'}</div></div>
+      <div class="stat"><div class="stat-label">Rate Limit</div><div class="stat-value muted" id="sRate">${p.rateLimit > 0 ? p.rateLimit+'/min' : 'OFF'}</div></div>
     </div>
-    <div class="stat">
-      <div class="stat-label">Phone Number</div>
-      <div class="stat-value muted" id="statNumber">${botState.number ? '+' + botState.number : '—'}</div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Uptime</div>
-      <div class="stat-value muted" id="statUptime">—</div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Bot Name</div>
-      <div class="stat-value muted">${config.botName}</div>
+    <div class="card">
+      <div class="card-title">🤖 Anti-Ban Engine</div>
+      <div class="card-desc">
+        Active — bot uses human-like typing delays, presence updates, message pacing, realistic Chrome browser fingerprint, and jittered reconnect delays to behave like a real WhatsApp client.
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <span style="background:#0d1f0d;border:1px solid #1a4a1a;border-radius:6px;padding:5px 12px;font-size:.76rem;color:#4caf50">✅ Human typing delays</span>
+        <span style="background:#0d1f0d;border:1px solid #1a4a1a;border-radius:6px;padding:5px 12px;font-size:.76rem;color:#4caf50">✅ Presence composing/paused</span>
+        <span style="background:#0d1f0d;border:1px solid #1a4a1a;border-radius:6px;padding:5px 12px;font-size:.76rem;color:#4caf50">✅ Message rate limiter</span>
+        <span style="background:#0d1f0d;border:1px solid #1a4a1a;border-radius:6px;padding:5px 12px;font-size:.76rem;color:#4caf50">✅ Chrome browser fingerprint</span>
+        <span style="background:#0d1f0d;border:1px solid #1a4a1a;border-radius:6px;padding:5px 12px;font-size:.76rem;color:#4caf50">✅ Jittered reconnect delays</span>
+        <span style="background:#0d1f0d;border:1px solid #1a4a1a;border-radius:6px;padding:5px 12px;font-size:.76rem;color:#4caf50">✅ Read receipt pacing</span>
+      </div>
     </div>
   </div>
 
-  <h2>🛡️ WA Protection</h2>
-  <div class="protect-card">
-    <div class="protect-header">
-      <div>
-        <div class="protect-title">WhatsApp Message Protection</div>
-        <div class="protect-desc">
-          When <strong>enabled</strong>, the bot blocks all non-owner users from using any commands or triggering auto-replies. 
-          The bot replies with a lock message instead. Only the owner number can interact normally.
-          This setting persists across restarts.
-        </div>
+  <!-- ── TAB: Master Lock ── -->
+  <div id="tab-lock" class="panel">
+    <h2>🔒 Master Lock</h2>
+    <div class="card">
+      <div class="card-title"><span class="dot" id="lockDot"></span> WA Protection</div>
+      <div class="card-desc">
+        When <b>ON</b>, ALL non-owner users are immediately blocked from using any commands or triggering any auto-replies.
+        The bot replies with a lock message. Only the owner phone number can interact.
+        Persists across restarts. Override with Allow List.
       </div>
-    </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px">
-      <div class="protect-status">
-        <div class="dot ${protectOn ? 'on' : 'off'}" id="protectDot"></div>
-        <span id="protectStatusText">${protectOn ? '🔒 Protection is <strong>ON</strong> — users are blocked' : '🔓 Protection is <strong>OFF</strong> — bot is open'}</span>
+      <div class="toggle-row">
+        <span id="lockStatusText" style="font-size:.88rem;color:#aaa"></span>
+        <label class="switch">
+          <input type="checkbox" id="lockToggle" onchange="setProtect('waProtect', this.checked)"/>
+          <span class="slider"></span>
+        </label>
       </div>
-      <button class="protect-btn ${protectOn ? 'disable' : 'enable'}" id="protectBtn" onclick="toggleProtect()">
-        ${protectOn ? '🔓 Disable Protection' : '🔒 Enable Protection'}
-      </button>
+      <div class="feedback" id="lockFeedback"></div>
     </div>
-    <div class="alert" id="protectAlert"></div>
   </div>
 
-  <h2>🔗 Quick Links</h2>
-  <div class="links">
-    <a href="/pair"       class="qlink">🔗 Pair WhatsApp</a>
-    <a href="/api/status" class="qlink">📊 API Status (JSON)</a>
-    <a href="/health"     class="qlink">🏥 Health Check</a>
-    <a href="/"           class="qlink">🏠 Home</a>
+  <!-- ── TAB: Modes ── -->
+  <div id="tab-modes" class="panel">
+    <h2>🎛️ Protection Modes</h2>
+
+    <div class="card">
+      <div class="card-title">🤫 Silent Mode</div>
+      <div class="card-desc">Bot reads all messages but <b>never replies</b> to non-owner users. No lock message, no auto-replies — completely silent. Can be combined with Master Lock.</div>
+      <div class="toggle-row">
+        <span id="silentStatusText" style="font-size:.88rem;color:#aaa"></span>
+        <label class="switch">
+          <input type="checkbox" id="silentToggle" onchange="setProtect('silentMode', this.checked)"/>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="feedback" id="silentFeedback"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">👥 Group-Only Mode</div>
+      <div class="card-desc">Non-owner users can only interact with the bot in <b>group chats</b>. Direct messages are blocked with a friendly redirect message.</div>
+      <div class="toggle-row">
+        <span id="groupStatusText" style="font-size:.88rem;color:#aaa"></span>
+        <label class="switch">
+          <input type="checkbox" id="groupToggle" onchange="setProtect('groupOnly', this.checked)"/>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="feedback" id="groupFeedback"></div>
+    </div>
+  </div>
+
+  <!-- ── TAB: Lists ── -->
+  <div id="tab-lists" class="panel">
+    <h2>📋 Allow & Block Lists</h2>
+
+    <div class="card">
+      <div class="card-title">✅ Allow List</div>
+      <div class="card-desc">These numbers bypass <b>all</b> protection (Master Lock, Silent Mode, Group-Only, Rate Limit). Enter phone number with country code (no + or spaces) or full JID.</div>
+      <div class="input-row">
+        <input id="allowInput" type="text" placeholder="e.g. 263786831091"/>
+        <button class="btn-sm btn-green" onclick="listAction('allowlist','add',document.getElementById('allowInput').value,'allowInput','allowTags','allowFb')">+ Add</button>
+      </div>
+      <div class="tag-list" id="allowTags"></div>
+      <div class="feedback" id="allowFb"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🚫 Block List</div>
+      <div class="card-desc">These numbers are <b>always silently blocked</b> — no reply, no reaction. Even when protection is off. Add spammers, abusers, or any number to permanently ignore.</div>
+      <div class="input-row">
+        <input id="blockInput" type="text" placeholder="e.g. 263786831091"/>
+        <button class="btn-sm btn-red" onclick="listAction('blocklist','add',document.getElementById('blockInput').value,'blockInput','blockTags','blockFb')">+ Block</button>
+      </div>
+      <div class="tag-list" id="blockTags"></div>
+      <div class="feedback" id="blockFb"></div>
+    </div>
+  </div>
+
+  <!-- ── TAB: Rate Limit ── -->
+  <div id="tab-rate" class="panel">
+    <h2>⏱️ Rate Limit</h2>
+    <div class="card">
+      <div class="card-title">📈 Messages Per Minute</div>
+      <div class="card-desc">
+        Limit how many messages a single user can send per minute. If exceeded, the bot temporarily ignores them with a slow-down message.
+        Set to <b>0</b> to disable. Resets automatically every 60 seconds.
+        Numbers on the Allow List are exempt.
+      </div>
+      <div class="range-row">
+        <input type="range" min="0" max="60" step="1" id="rateRange" oninput="document.getElementById('rateVal').textContent=this.value"/>
+        <div class="range-val" id="rateVal">0</div>
+        <span style="color:#555;font-size:.8rem">/min</span>
+      </div>
+      <button class="save-btn" onclick="saveRate()">💾 Save Rate Limit</button>
+      <div class="feedback" id="rateFb"></div>
+    </div>
+  </div>
+
+  <!-- ── TAB: Schedule ── -->
+  <div id="tab-schedule" class="panel">
+    <h2>🕐 Scheduled Protection</h2>
+    <div class="card">
+      <div class="card-title">📅 Auto On/Off by Hour</div>
+      <div class="card-desc">
+        Automatically enable WA Protection at a set hour and disable it at another.
+        Useful for overnight protection (e.g. ON at 22:00, OFF at 07:00).
+        The schedule is checked every minute. 24-hour format.
+      </div>
+      <div class="toggle-row" style="margin-bottom:14px">
+        <span style="font-size:.88rem;color:#aaa" id="schedStatusText"></span>
+        <label class="switch">
+          <input type="checkbox" id="schedToggle" onchange="setProtect('scheduleEnabled', this.checked)"/>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="hour-row">
+        <label>🔒 Enable at hour:</label>
+        <input type="number" id="schedOn" min="0" max="23" value="${p.scheduleOnHour}"/>
+        <label>🔓 Disable at hour:</label>
+        <input type="number" id="schedOff" min="0" max="23" value="${p.scheduleOffHour}"/>
+      </div>
+      <button class="save-btn" onclick="saveSchedule()">💾 Save Schedule</button>
+      <div class="feedback" id="schedFb"></div>
+    </div>
+  </div>
+
+  <!-- ── TAB: Links ── -->
+  <div id="tab-links" class="panel">
+    <h2>🔗 Quick Links</h2>
+    <div class="qlinks">
+      <a href="/pair"       class="qlink">🔗 Pair WhatsApp</a>
+      <a href="/api/status" class="qlink">📊 API Status</a>
+      <a href="/health"     class="qlink">🏥 Health</a>
+      <a href="/"           class="qlink">🏠 Home</a>
+    </div>
   </div>
 </main>
 
 <footer>⚡ NovaSpark Mini v${config.botVersion} · Admin Panel · By Dev-Ntando</footer>
 
 <script>
-// ── Uptime formatter
-function fmtUptime(s) {
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  return (h ? h + 'h ' : '') + (m ? m + 'm ' : '') + sec + 's';
+// ── Tab switcher ───────────────────────────────────────────────────────────────
+function showTab(name, btn) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  btn.classList.add('active');
 }
 
-// ── Poll status every 5 s
+// ── Uptime formatter ──────────────────────────────────────────────────────────
+function fmtUp(s) {
+  const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
+  return (h?h+'h ':'')+(m?m+'m ':'')+sec+'s';
+}
+
+// ── Apply fetched state to UI ─────────────────────────────────────────────────
+function applyState(d) {
+  // Status tab
+  document.getElementById('sConn').innerHTML  = d.connected ? '🟢 Online' : '🔴 Offline';
+  document.getElementById('sNum').textContent  = d.number ? '+'+d.number : '—';
+  document.getElementById('sUp').textContent   = fmtUp(d.uptime);
+  document.getElementById('sLock').innerHTML   = d.protect.waProtect ? '<span style="color:#f44336">🔒 ON</span>' : '<span style="color:#4caf50">🔓 OFF</span>';
+  document.getElementById('sSilent').textContent = d.protect.silentMode ? '🤫 ON' : 'OFF';
+  document.getElementById('sGroup').textContent  = d.protect.groupOnly  ? '👥 ON' : 'OFF';
+  document.getElementById('sRate').textContent   = d.protect.rateLimit > 0 ? d.protect.rateLimit+'/min' : 'OFF';
+  // Lock tab
+  setToggleUI('lockToggle','lockDot','lockStatusText', d.protect.waProtect, '🔒 Master lock is ON — users blocked','🔓 Master lock is OFF');
+  // Modes
+  setToggleUI('silentToggle', null, 'silentStatusText', d.protect.silentMode, '🤫 Silent mode ON','Silent mode OFF');
+  setToggleUI('groupToggle',  null, 'groupStatusText',  d.protect.groupOnly,  '👥 Group-only ON','Group-only OFF');
+  // Rate
+  const rr = document.getElementById('rateRange');
+  if (rr && !rr._dirty) { rr.value = d.protect.rateLimit; document.getElementById('rateVal').textContent = d.protect.rateLimit; }
+  // Schedule
+  setToggleUI('schedToggle', null, 'schedStatusText', d.protect.scheduleEnabled, '📅 Schedule ON','Schedule OFF');
+  const son  = document.getElementById('schedOn');
+  const soff = document.getElementById('schedOff');
+  if (son  && !son._dirty)  son.value  = d.protect.scheduleOnHour;
+  if (soff && !soff._dirty) soff.value = d.protect.scheduleOffHour;
+  // Lists
+  renderTags('allowTags', d.protect.allowList || [], 'allowlist');
+  renderTags('blockTags', d.protect.blockList || [], 'blocklist');
+}
+
+function setToggleUI(toggleId, dotId, textId, isOn, onText, offText) {
+  const el = document.getElementById(toggleId);
+  if (el) el.checked = isOn;
+  if (dotId) {
+    const dot = document.getElementById(dotId);
+    if (dot) { dot.className = 'dot ' + (isOn ? 'on' : 'off'); }
+  }
+  const txt = document.getElementById(textId);
+  if (txt) txt.textContent = isOn ? onText : offText;
+}
+
+// ── Tag list renderer ─────────────────────────────────────────────────────────
+function renderTags(containerId, items, listType) {
+  const c = document.getElementById(containerId);
+  if (!c) return;
+  c.innerHTML = items.length === 0
+    ? '<span style="color:#444;font-size:.76rem">No entries</span>'
+    : items.map(jid => {
+        const clean = jid.replace('@s.whatsapp.net','');
+        return '<span class="tag">'+clean+'<button onclick="listAction(\''+listType+'\',\'remove\',\''+jid+'\',null,\''+containerId+'\',null)" title="Remove">✕</button></span>';
+      }).join('');
+}
+
+// ── API helpers ───────────────────────────────────────────────────────────────
+async function api(method, url, body) {
+  const r = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return r.json();
+}
+
+function flash(id, msg, isErr) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = msg;
+  el.className = 'feedback' + (isErr ? ' err' : '');
+  setTimeout(() => { if (el) el.textContent = ''; }, 3500);
+}
+
+// ── Toggle a boolean protect setting ─────────────────────────────────────────
+async function setProtect(key, value) {
+  const fbMap = { waProtect:'lockFeedback', silentMode:'silentFeedback', groupOnly:'groupFeedback', scheduleEnabled:'schedFb' };
+  try {
+    const d = await api('PATCH', '/admin/api/protect', { [key]: value });
+    applyState({ connected: null, number: null, uptime: 0, protect: d.protect });
+    flash(fbMap[key]||'lockFeedback', '✅ Saved');
+  } catch(e) { flash(fbMap[key]||'lockFeedback', '⚠️ '+e.message, true); }
+}
+
+// ── Rate limit save ───────────────────────────────────────────────────────────
+async function saveRate() {
+  const val = parseInt(document.getElementById('rateRange').value, 10);
+  try {
+    const d = await api('PATCH', '/admin/api/protect', { rateLimit: val });
+    flash('rateFb', '✅ Rate limit set to '+(val>0?val+'/min':'disabled'));
+  } catch(e) { flash('rateFb', '⚠️ '+e.message, true); }
+}
+
+// ── Schedule save ─────────────────────────────────────────────────────────────
+async function saveSchedule() {
+  const on  = parseInt(document.getElementById('schedOn').value, 10);
+  const off = parseInt(document.getElementById('schedOff').value, 10);
+  if (isNaN(on)||isNaN(off)||on<0||on>23||off<0||off>23) {
+    flash('schedFb', '⚠️ Hours must be 0-23', true); return;
+  }
+  try {
+    await api('PATCH', '/admin/api/protect', { scheduleOnHour: on, scheduleOffHour: off });
+    flash('schedFb', '✅ Schedule saved');
+  } catch(e) { flash('schedFb', '⚠️ '+e.message, true); }
+}
+
+// ── Allow/Block list actions ──────────────────────────────────────────────────
+async function listAction(listType, action, jid, inputId, tagsId, fbId) {
+  if (!jid || !jid.trim()) { if(fbId) flash(fbId,'⚠️ Enter a number',true); return; }
+  try {
+    const d = await api('POST', '/admin/api/protect/'+listType, { action, jid: jid.trim() });
+    const items = d.allowList || d.blockList || [];
+    renderTags(tagsId, items, listType);
+    if (inputId) document.getElementById(inputId).value = '';
+    if (fbId) flash(fbId, action==='add' ? '✅ Added' : '✅ Removed');
+    // Refresh full state
+    pollStatus();
+  } catch(e) { if(fbId) flash(fbId, '⚠️ '+e.message, true); }
+}
+
+// ── Status poll every 5 s ─────────────────────────────────────────────────────
 async function pollStatus() {
   try {
     const d = await (await fetch('/admin/api/status')).json();
-    document.getElementById('statConnected').textContent = d.connected ? '🟢 Online' : '🔴 Offline';
-    document.getElementById('statNumber').textContent    = d.number ? '+' + d.number : '—';
-    document.getElementById('statUptime').textContent    = fmtUptime(d.uptime);
-    updateProtectUI(d.waProtect);
+    applyState(d);
   } catch {}
 }
 pollStatus();
 setInterval(pollStatus, 5000);
-
-// ── WA Protect toggle
-async function toggleProtect() {
-  const btn = document.getElementById('protectBtn');
-  btn.disabled = true;
-  try {
-    const r = await fetch('/admin/api/waprotect', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'toggle' }),
-    });
-    const d = await r.json();
-    updateProtectUI(d.waProtect);
-    showAlert(d.waProtect
-      ? '🔒 WA Protection enabled — all non-owner users are now blocked.'
-      : '🔓 WA Protection disabled — bot is open to all users.',
-      d.waProtect ? 'info' : 'success');
-  } catch(e) {
-    showAlert('⚠️ Error: ' + e.message, 'info');
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-function updateProtectUI(isOn) {
-  const dot  = document.getElementById('protectDot');
-  const txt  = document.getElementById('protectStatusText');
-  const btn  = document.getElementById('protectBtn');
-  if (isOn) {
-    dot.className = 'dot on';
-    txt.innerHTML = '🔒 Protection is <strong>ON</strong> — users are blocked';
-    btn.className = 'protect-btn disable';
-    btn.textContent = '🔓 Disable Protection';
-  } else {
-    dot.className = 'dot off';
-    txt.innerHTML = '🔓 Protection is <strong>OFF</strong> — bot is open';
-    btn.className = 'protect-btn enable';
-    btn.textContent = '🔒 Enable Protection';
-  }
-}
-
-function showAlert(msg, type) {
-  const el = document.getElementById('protectAlert');
-  el.textContent = msg;
-  el.className = 'alert show ' + type;
-  setTimeout(() => { el.className = 'alert'; }, 5000);
-}
 </script>
 </body>
 </html>`;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
 function startServer() {
   const port = config.port;
   app.listen(port, () => {
