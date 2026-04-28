@@ -1,43 +1,78 @@
 /**
- * ⚡ NovaSpark Mini — Message Handler
- * Routes commands, keyword replies, and enforces group features.
+ * ⚡ NovaSpark Mini v2.0.0 — Message Handler
+ * Routes commands, keyword replies, anti-spam, anti-link, auto-react.
  * By Dev-Ntando
  */
 'use strict';
 
-const config       = require('./config');
-const antilinkMod  = require('./commands/group/antilink');
+const config      = require('./config');
+const antilinkMod = require('./commands/group/antilink');
+const antiwordMod = require('./commands/group/antiword');
 
-// ── Lazy-load commands ────────────────────────────────────────────────────────
+// ── Lazy-load command registry ─────────────────────────────────────────────────
 const COMMANDS = {
-  // Free
-  menu:      () => require('./commands/free/menu'),
-  help:      () => require('./commands/free/menu'),
-  ask:       () => require('./commands/free/ai'),
-  ai:        () => require('./commands/free/ai'),
-  chat:      () => require('./commands/free/ai'),
-  fact:      () => require('./commands/free/fact'),
-  joke:      () => require('./commands/free/joke'),
-  quote:     () => require('./commands/free/quote'),
-  ping:      () => require('./commands/free/ping'),
-  qr:        () => require('./commands/free/qr'),
+  // ── AI ──────────────────────────────────────────────────────────────────────
+  ask:        () => require('./commands/free/ai'),
+  ai:         () => require('./commands/free/ai'),
+  chat:       () => require('./commands/free/ai'),
+  gpt:        () => require('./commands/free/ai'),
 
-  // Group
-  antilink:  () => require('./commands/group/antilink'),
-  welcome:   () => require('./commands/group/welcome'),
-  kick:      () => require('./commands/group/kick'),
-  mute:      () => require('./commands/group/mute'),
-  unmute:    () => require('./commands/group/mute'),
-  tagall:    () => require('./commands/group/tagall'),
-  everyone:  () => require('./commands/group/tagall'),
-  groupinfo: () => require('./commands/group/groupinfo'),
+  // ── Tools & Fun ─────────────────────────────────────────────────────────────
+  menu:       () => require('./commands/free/menu'),
+  help:       () => require('./commands/free/menu'),
+  cmds:       () => require('./commands/free/menu'),
+  fact:       () => require('./commands/free/fact'),
+  joke:       () => require('./commands/free/joke'),
+  quote:      () => require('./commands/free/quote'),
+  ping:       () => require('./commands/free/ping'),
+  qr:         () => require('./commands/free/qr'),
+  calc:       () => require('./commands/free/calc'),
+  toss:       () => require('./commands/free/toss'),
+  '8ball':    () => require('./commands/free/eightball'),
+  eightball:  () => require('./commands/free/eightball'),
+  time:       () => require('./commands/free/time'),
+  weather:    () => require('./commands/free/weather'),
+  define:     () => require('./commands/free/define'),
+  tr:         () => require('./commands/free/translate'),
+  translate:  () => require('./commands/free/translate'),
 
-  // Owner
-  botstats:  () => require('./commands/owner/botstats'),
-  broadcast: () => require('./commands/owner/broadcast'),
+  // ── Group Management ─────────────────────────────────────────────────────────
+  antilink:   () => require('./commands/group/antilink'),
+  antiword:   () => require('./commands/group/antiword'),
+  welcome:    () => require('./commands/group/welcome'),
+  goodbye:    () => require('./commands/group/welcome'),
+  kick:       () => require('./commands/group/kick'),
+  mute:       () => require('./commands/group/mute'),
+  unmute:     () => require('./commands/group/mute'),
+  tagall:     () => require('./commands/group/tagall'),
+  everyone:   () => require('./commands/group/tagall'),
+  tag:        () => require('./commands/group/tagall'),
+  groupinfo:  () => require('./commands/group/groupinfo'),
+  promote:    () => require('./commands/group/promote'),
+  demote:     () => require('./commands/group/demote'),
+  setwelcome: () => require('./commands/group/setwelcome'),
+  rules:      () => require('./commands/group/rules'),
+  setrules:   () => require('./commands/group/rules'),
+  warn:       () => require('./commands/group/warn'),
+  warnings:   () => require('./commands/group/warn'),
+  resetwarn:  () => require('./commands/group/warn'),
+  clearwarn:  () => require('./commands/group/warn'),
+
+  // ── Owner ─────────────────────────────────────────────────────────────────────
+  botstats:   () => require('./commands/owner/botstats'),
+  stats:      () => require('./commands/owner/botstats'),
+  broadcast:  () => require('./commands/owner/broadcast'),
+  bc:         () => require('./commands/owner/broadcast'),
+  botowner:   () => require('./commands/owner/botowner'),
+  shutdown:   () => require('./commands/owner/shutdown'),
+  setname:    () => require('./commands/owner/setname'),
 };
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// ── Anti-spam tracker ──────────────────────────────────────────────────────────
+// Map<jid, Map<sender, { count, firstTs }>>
+const spamTracker = new Map();
+
+// ── Helpers ────────────────────────────────────────────────────────────────────
 function getBody(msg) {
   return (
     msg.message?.conversation ||
@@ -65,7 +100,51 @@ async function isAdmin(sock, jid, participant) {
   } catch { return false; }
 }
 
-// ── Main handler ──────────────────────────────────────────────────────────────
+async function isBotAdmin(sock, jid) {
+  try {
+    const botId = sock.user?.id?.split(':')[0] + '@s.whatsapp.net';
+    return await isAdmin(sock, jid, botId);
+  } catch { return false; }
+}
+
+// ── Anti-spam checker ──────────────────────────────────────────────────────────
+async function checkAntiSpam(sock, msg) {
+  if (!config.antiSpam) return false;
+  const jid    = msg.key.remoteJid;
+  if (!jid?.endsWith('@g.us')) return false;
+
+  const sender = getSender(msg);
+  if (await isAdmin(sock, jid, sender)) return false;
+  if (isOwner(msg)) return false;
+
+  const now    = Date.now();
+  const window = config.antiSpamWindow * 1000;
+
+  if (!spamTracker.has(jid)) spamTracker.set(jid, new Map());
+  const groupMap = spamTracker.get(jid);
+
+  let entry = groupMap.get(sender) || { count: 0, firstTs: now };
+  if (now - entry.firstTs > window) entry = { count: 0, firstTs: now };
+  entry.count++;
+  groupMap.set(sender, entry);
+
+  if (entry.count >= config.antiSpamLimit) {
+    groupMap.delete(sender);
+    try {
+      const num = sender.split('@')[0];
+      await sock.sendMessage(jid, {
+        text: `⚠️ @${num} was *muted for spamming*. Slow down!`,
+        mentions: [sender],
+      });
+      // Soft-mute: delete the spam message
+      await sock.sendMessage(jid, { delete: msg.key }).catch(() => {});
+    } catch {}
+    return true;
+  }
+  return false;
+}
+
+// ── Main handler ───────────────────────────────────────────────────────────────
 async function handler(sock, msg) {
   if (!msg.message) return;
 
@@ -74,68 +153,65 @@ async function handler(sock, msg) {
   const sender = getSender(msg);
   const prefix = config.prefix;
 
-  // ── Auto-read ──────────────────────────────────────────────────────────────
+  // ── Auto-read ────────────────────────────────────────────────────────────────
   if (config.autoRead) {
     try { await sock.readMessages([msg.key]); } catch {}
   }
 
-  // ── Anti-link enforcement ──────────────────────────────────────────────────
+  // ── Anti-link ────────────────────────────────────────────────────────────────
   if (jid?.endsWith('@g.us')) {
     try { await antilinkMod.enforce(sock, msg); } catch {}
+    try { await antiwordMod.enforce(sock, msg); } catch {}
   }
 
-  // ── Keyword auto-replies (non-command messages) ───────────────────────────
+  // ── Anti-spam ────────────────────────────────────────────────────────────────
+  const spammed = await checkAntiSpam(sock, msg).catch(() => false);
+  if (spammed) return;
+
+  // ── Keyword auto-replies (non-command messages) ───────────────────────────────
   if (!body.startsWith(prefix)) {
     const lower = body.toLowerCase();
     for (const pair of config.autoReplyKeywords) {
       if (lower.includes(pair.keyword.toLowerCase())) {
-        await sock.sendMessage(jid, { text: pair.reply });
+        await sock.sendMessage(jid, { text: pair.reply }, { quoted: msg });
         return;
       }
     }
     return;
   }
 
-  // ── Parse command ─────────────────────────────────────────────────────────
+  // ── Parse command ─────────────────────────────────────────────────────────────
   const [rawCmd, ...args] = body.slice(prefix.length).trim().split(/\s+/);
-  const cmd               = rawCmd.toLowerCase();
+  const cmd = rawCmd.toLowerCase();
 
-  if (!COMMANDS[cmd]) return; // unknown command — ignore
+  const loader = COMMANDS[cmd];
+  if (!loader) return; // unknown command — silently ignore
 
-  // ── Permission checks ──────────────────────────────────────────────────────
-  const ownerOnly  = ['botstats', 'broadcast'];
-  const adminOnly  = ['kick', 'mute', 'unmute', 'tagall', 'everyone', 'groupinfo', 'antilink', 'welcome'];
-
-  if (ownerOnly.includes(cmd) && !isOwner(msg)) {
-    await sock.sendMessage(jid, { text: '🔒 This command is for the bot owner only.' });
-    return;
-  }
-
-  if (adminOnly.includes(cmd) && jid?.endsWith('@g.us')) {
-    const admin = await isAdmin(sock, jid, sender);
-    if (!admin && !isOwner(msg)) {
-      await sock.sendMessage(jid, { text: '🔒 This command is for group admins only.' });
-      return;
-    }
-  }
-
-  // ── Execute ───────────────────────────────────────────────────────────────
-  try {
-    if (config.autoTyping) {
-      try { await sock.sendPresenceUpdate('composing', jid); } catch {}
-    }
-
-    // Special: `.unmute` passes isMute = false
-    if (cmd === 'unmute') {
-      await COMMANDS[cmd]()(sock, msg, args, false);
-    } else {
-      await COMMANDS[cmd]()(sock, msg, args);
-    }
-  } catch (e) {
-    console.error(`[Handler] Error executing .${cmd}:`, e.message);
+  // ── Auto-react to command ─────────────────────────────────────────────────────
+  if (config.autoReact) {
     try {
-      await sock.sendMessage(jid, { text: `⚠️ Command failed: ${e.message}` });
+      await sock.sendMessage(jid, { react: { text: '⚡', key: msg.key } });
     } catch {}
+  }
+
+  // ── Auto-typing indicator ─────────────────────────────────────────────────────
+  if (config.autoTyping) {
+    try { await sock.sendPresenceUpdate('composing', jid); } catch {}
+  }
+
+  // ── Load & execute ────────────────────────────────────────────────────────────
+  try {
+    const mod = loader();
+    await mod(sock, msg, args, { isOwner: isOwner(msg), isAdmin: isAdmin.bind(null, sock, jid), isBotAdmin: isBotAdmin.bind(null, sock, jid), cmd });
+  } catch (e) {
+    console.error(`[Handler] Error in .${cmd}:`, e.message);
+    await sock.sendMessage(jid, {
+      text: `❌ *Error running* \`${prefix}${cmd}\`\n\n_${e.message}_`,
+    }, { quoted: msg }).catch(() => {});
+  } finally {
+    if (config.autoTyping) {
+      try { await sock.sendPresenceUpdate('paused', jid); } catch {}
+    }
   }
 }
 
