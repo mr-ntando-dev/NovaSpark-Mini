@@ -143,6 +143,19 @@ module.exports = async (sock, msg, args) => {
     ].join('\n') }, { quoted: msg });
   }
 
+  if (sub === 'search' || sub === 'find') {
+    return sock.sendMessage(jid, { text: [
+      T, `${V}  🔍  *S E A R C H   C O M M A N D S*`, `${V}  ⚡ ${config.botName} v${config.botVersion}`, B, '',
+      row(P, 'ytsearch <query>',        'yt · yts · youtube', 'Search YouTube videos'),
+      row(P, 'wiki <topic>',            'wikipedia · wp',     'Wikipedia summary'),
+      row(P, 'lyrics <artist> - <song>','lyric',              'Song lyrics'),
+      row(P, 'movie <title>',           'film · tv · series', 'Movie & TV info'),
+      row(P, 'news [topic]',            '',                   'Latest news headlines'),
+      row(P, 'gif <query>',             'giphy',              'Send a GIF'),
+      '', DS, `_← ${P}menu  ·  ${P}menu tools  ·  ${P}menu dl_`,
+    ].join('\n') }, { quoted: msg });
+  }
+
   // ── Main Menu (image + caption) ───────────────────────────────────────────────
   const caption = [
     T,
@@ -168,6 +181,13 @@ module.exports = async (sock, msg, args) => {
     pill(P, 'ping  ·  calc  ·  toss  ·  8ball'),
     pill(P, 'time  ·  weather  ·  define  ·  tr  ·  qr'),
     pill(P, 'fact  ·  joke  ·  quote'),
+    sec('🔍', 'S E A R C H'),
+    pill(P, 'ytsearch / yt  <query>'),
+    pill(P, 'wiki  <topic>'),
+    pill(P, 'lyrics  <artist> - <song>'),
+    pill(P, 'movie / tv  <title>'),
+    pill(P, 'news  [topic]'),
+    pill(P, 'gif  <query>'),
     sec('🛡️', 'G R O U P'),
     pill(P, 'antilink  ·  antiword  ·  welcome'),
     pill(P, 'kick  ·  promote  ·  demote  ·  mute'),
@@ -177,7 +197,7 @@ module.exports = async (sock, msg, args) => {
     pill(P, 'waprotect  ·  setname  ·  botowner'),
     '', DS, '',
     `📂 *${P}menu ai*  ·  *${P}menu dl*  ·  *${P}menu tools*`,
-    `   *${P}menu group*  ·  *${P}menu owner*`,
+    `   *${P}menu search*  ·  *${P}menu group*  ·  *${P}menu owner*`,
     '',
     `_⚡ NovaSpark Mini v${config.botVersion} — by Dev-Ntando_`,
   ].join('\n');

@@ -132,10 +132,48 @@ function normalizeJid(jid) {
   return raw + '@s.whatsapp.net';
 }
 
+// ── Group setting helpers (used by setwelcome, rules, warn, etc.) ─────────────
+const getGroupSetting = (gid, key) => getGroup(gid)[key];
+
+const setGroupSetting = (gid, key, value) => {
+  const db  = read(GRP_FILE);
+  if (!db[gid]) db[gid] = defaultGroupSettings();
+  db[gid][key] = value;
+  write(GRP_FILE, db);
+};
+
+// ── Warn helpers ──────────────────────────────────────────────────────────────
+const getWarnCount = (gid, jid) => {
+  const grp = getGroup(gid);
+  const num = normalizeJid(jid);
+  return (grp.warns || {})[num] || 0;
+};
+
+const addWarn = (gid, jid) => {
+  const db  = read(GRP_FILE);
+  if (!db[gid]) db[gid] = defaultGroupSettings();
+  if (!db[gid].warns) db[gid].warns = {};
+  const num = normalizeJid(jid);
+  db[gid].warns[num] = (db[gid].warns[num] || 0) + 1;
+  write(GRP_FILE, db);
+  return db[gid].warns[num];
+};
+
+const resetWarns = (gid, jid) => {
+  const db  = read(GRP_FILE);
+  if (!db[gid]) return;
+  if (!db[gid].warns) db[gid].warns = {};
+  const num = normalizeJid(jid);
+  delete db[gid].warns[num];
+  write(GRP_FILE, db);
+};
+
 module.exports = {
   getGroup, setGroup,
+  getGroupSetting, setGroupSetting,
   getUser,  setUser,
   isPremium, addPremium, removePremium, listPremium, getPremium,
   getDlCount, incDlCount,
+  getWarnCount, addWarn, resetWarns,
   normalizeJid,
 };

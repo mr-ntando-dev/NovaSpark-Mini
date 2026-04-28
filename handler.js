@@ -91,6 +91,24 @@ const COMMANDS = {
   shutdown:   () => require('./commands/owner/shutdown'),
   setname:    () => require('./commands/owner/setname'),
   // NOTE: WA Protection is admin-panel-only — no WhatsApp commands
+
+  // ── Search ───────────────────────────────────────────────────────────────────
+  ytsearch:   () => require('./commands/search/ytsearch'),
+  yt:         () => require('./commands/search/ytsearch'),
+  yts:        () => require('./commands/search/ytsearch'),
+  youtube:    () => require('./commands/search/ytsearch'),
+  wiki:       () => require('./commands/search/wiki'),
+  wikipedia:  () => require('./commands/search/wiki'),
+  wp:         () => require('./commands/search/wiki'),
+  lyrics:     () => require('./commands/search/lyrics'),
+  lyric:      () => require('./commands/search/lyrics'),
+  movie:      () => require('./commands/search/movie'),
+  film:       () => require('./commands/search/movie'),
+  tv:         () => require('./commands/search/movie'),
+  series:     () => require('./commands/search/movie'),
+  news:       () => require('./commands/search/news'),
+  gif:        () => require('./commands/search/gif'),
+  giphy:      () => require('./commands/search/gif'),
 };
 
 // ── Anti-spam tracker ──────────────────────────────────────────────────────────
