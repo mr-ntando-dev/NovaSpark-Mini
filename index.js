@@ -50,12 +50,14 @@ const welcomeMod = require('./commands/group/welcome');
 // ── Shared state (read/written by server.js) ──────────────────────────────────
 const botState = {
   connected:   false,
-  socketReady: false,   // true once the first connection.update fires (connecting/open)
+  socketReady: false,   // true once the first connection.update fires
   number:      null,
   socket:      null,
   pairRequest: null,
+  qr:          null,    // latest raw QR string from connection.update
 };
 module.exports.botState = botState;
+module.exports.startBot = startBot;
 
 // ─────────────────────────────────────────────────────────────────────────────
 function printBanner() {
@@ -116,17 +118,30 @@ async function startBot() {
     auth:              state,
     logger:            pino({ level: 'silent' }),
     printQRInTerminal: false,
+    generateHighQualityLinkPreview: true,
     ...antiban.socketOptions(),  // browser tag, keep-alive, retries, timeouts
   });
 
   botState.socket      = sock;
   botState.socketReady = false;  // will flip true on first connection.update
+  botState.qr          = null;   // clear stale QR on reconnect
   sock.ev.on('creds.update', saveCreds);
 
   // ── Connection events ─────────────────────────────────────────────────────
   sock.ev.on('connection.update', async function(update) {
-    var connection = update.connection;
+    var connection    = update.connection;
     var lastDisconnect = update.lastDisconnect;
+
+    // Capture QR for the web UI
+    if (update.qr) {
+      botState.qr = update.qr;
+      _orig.log('📱 QR code ready — scan at /pair');
+    }
+
+    // Clear QR once connected or registering
+    if (connection === 'open' || update.isNewLogin) {
+      botState.qr = null;
+    }
 
     // Mark socket as ready on the very first event (connecting or open)
     if (!botState.socketReady) botState.socketReady = true;
