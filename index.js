@@ -50,6 +50,7 @@ const welcomeMod = require('./commands/group/welcome');
 // ── Shared state (read/written by server.js) ──────────────────────────────────
 const botState = {
   connected:   false,
+  socketReady: false,   // true once the first connection.update fires (connecting/open)
   number:      null,
   socket:      null,
   pairRequest: null,
@@ -118,13 +119,17 @@ async function startBot() {
     ...antiban.socketOptions(),  // browser tag, keep-alive, retries, timeouts
   });
 
-  botState.socket = sock;
+  botState.socket      = sock;
+  botState.socketReady = false;  // will flip true on first connection.update
   sock.ev.on('creds.update', saveCreds);
 
   // ── Connection events ─────────────────────────────────────────────────────
   sock.ev.on('connection.update', async function(update) {
     var connection = update.connection;
     var lastDisconnect = update.lastDisconnect;
+
+    // Mark socket as ready on the very first event (connecting or open)
+    if (!botState.socketReady) botState.socketReady = true;
 
     if (botState.pairRequest && !state.creds?.registered) {
       const req = botState.pairRequest;
@@ -148,8 +153,9 @@ async function startBot() {
     }
 
     if (connection === 'close') {
-      botState.connected = false;
-      botState.socket    = null;
+      botState.connected   = false;
+      botState.socket      = null;
+      botState.socketReady = false;
       const code = lastDisconnect?.error?.output?.statusCode;
 
       if (code === DisconnectReason.loggedOut) {

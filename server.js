@@ -79,8 +79,21 @@ app.post('/api/pair', async (req, res) => {
   if (botState.connected)
     return res.status(409).json({ error: 'Bot is already connected! No need to pair again.' });
 
-  if (!botState.socket)
-    return res.status(503).json({ error: 'Bot socket is still initialising. Wait 5 seconds and try again.' });
+  // ── Wait up to 20 s for the socket to initialise ─────────────────────────
+  if (!botState.socketReady) {
+    const deadline = Date.now() + 20000;
+    await new Promise((resolve) => {
+      const tick = setInterval(() => {
+        if (botState.socketReady || Date.now() > deadline) {
+          clearInterval(tick);
+          resolve();
+        }
+      }, 500);
+    });
+  }
+
+  if (!botState.socket || !botState.socketReady)
+    return res.status(503).json({ error: 'Bot socket failed to initialise. Please wait a moment and try again.' });
 
   // If already a pending request for this number, wait for it
   if (botState.pairRequest) {
@@ -88,8 +101,8 @@ app.post('/api/pair', async (req, res) => {
   }
 
   try {
-    // Request the pairing code directly on the live socket
-    await new Promise(r => setTimeout(r, 800)); // short stabilise delay
+    // Short stabilise delay then request the pairing code
+    await new Promise(r => setTimeout(r, 800));
     const code = await botState.socket.requestPairingCode(phone);
     res.json({ code });
   } catch (e) {
