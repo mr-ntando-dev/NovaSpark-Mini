@@ -1,0 +1,32 @@
+{
+  "name": "NovaSpark Mini",
+  "description": "⚡ NovaSpark Mini — Lean WhatsApp MD Bot with Web Pairing UI. Deploy on Render.",
+  "repository": "https://github.com/dev-modder/NovaSpark-Mini",
+  "keywords": ["whatsapp", "bot", "baileys", "novaspark"],
+  "env": {
+    "SESSION_ID": {
+      "description": "Your encoded WhatsApp session. Generate at /pair after first deploy.",
+      "required": false
+    },
+    "OWNER_NUMBER": {
+      "description": "Your WhatsApp number (country code + number, no + or spaces)",
+      "value": "263786831091"
+    },
+    "OWNER_NAME": {
+      "description": "Your display name",
+      "value": "Dev-Ntando"
+    },
+    "BOT_NAME": {
+      "description": "Bot display name",
+      "value": "NovaSpark Mini"
+    },
+    "PREFIX": {
+      "description": "Command prefix",
+      "value": "."
+    },
+    "TZ": {
+      "description": "Timezone",
+      "value": "Africa/Harare"
+    }
+  }
+}

@@ -1,0 +1,47 @@
+##############################################################
+#  NovaSpark Mini — render.yaml
+#  One-click deploy to Render
+#  Docs: https://render.com/docs/render-yaml
+##############################################################
+
+services:
+  - type: web
+    name: novaspark-mini
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node index.js
+
+    # Keep-alive: Render free tier spins down after 15 min of inactivity.
+    # The /health endpoint is pinged automatically to prevent that.
+    healthCheckPath: /health
+
+    envVars:
+      - key: NODE_ENV
+        value: production
+
+      # ── Required: paste your SESSION_ID after pairing at /pair ──────────────
+      - key: SESSION_ID
+        sync: false          # do NOT commit to source — set via Render dashboard
+
+      # ── Optional overrides ───────────────────────────────────────────────────
+      - key: OWNER_NUMBER
+        value: "263786831091"   # your WhatsApp number, no +, no spaces
+
+      - key: OWNER_NAME
+        value: "Dev-Ntando"
+
+      - key: BOT_NAME
+        value: "NovaSpark Mini"
+
+      - key: PREFIX
+        value: "."
+
+      - key: TZ
+        value: "Africa/Harare"
+
+      - key: AUTO_READ
+        value: "true"
+
+      - key: AUTO_TYPING
+        value: "true"
