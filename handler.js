@@ -428,6 +428,58 @@ async function handler(sock, msg) {
         return;
       }
     }
+
+    // ── AI Auto-Commands (no prefix needed) ──────────────────────────────────
+    // .imagine — "generate ...", "draw me ...", "create image ...", "make image ..."
+    const imagineMatch = lower.match(/^(?:generate|draw me|create image|make image|create an image of|generate an image of|draw|paint me)\s+(.+)/i);
+    if (imagineMatch) {
+      if (config.autoReact) { try { await sock.sendMessage(jid, { react: { text: '🎨', key: msg.key } }); } catch {} }
+      try { await require('./commands/free/imagine')(sock, msg, imagineMatch[1].trim().split(/\s+/), { isOwner: isOwner(msg) }); } catch (e) { console.error('[AutoAI:imagine]', e.message); }
+      return;
+    }
+
+    // .caption — image sent with no caption (auto-describe)
+    const hasImage = !!(msg.message?.imageMessage || msg.message?.viewOnceMessage?.message?.imageMessage);
+    const imgCaption = msg.message?.imageMessage?.caption || '';
+    if (hasImage && !imgCaption.trim()) {
+      if (config.autoReact) { try { await sock.sendMessage(jid, { react: { text: '👁️', key: msg.key } }); } catch {} }
+      try { await require('./commands/free/caption')(sock, msg, [], { isOwner: isOwner(msg) }); } catch (e) { console.error('[AutoAI:caption]', e.message); }
+      return;
+    }
+
+    // .voice — "say ...", "speak ...", "read this ..."
+    const voiceMatch = lower.match(/^(?:say|speak|read this|read aloud|read out)\s+(.+)/i)
+      || (lower === 'read this' ? ['', ''] : null);
+    if (voiceMatch && voiceMatch[1]?.trim()) {
+      if (config.autoReact) { try { await sock.sendMessage(jid, { react: { text: '🎙️', key: msg.key } }); } catch {} }
+      try { await require('./commands/free/tts')(sock, msg, voiceMatch[1].trim().split(/\s+/), { isOwner: isOwner(msg) }); } catch (e) { console.error('[AutoAI:voice]', e.message); }
+      return;
+    }
+
+    // .tldr — "summarize this", "tldr this", "summarize:", "tldr:"
+    const tldrMatch = lower.match(/^(?:summarize(?:\s+this)?|tldr(?:\s+this)?|sum this up)[:\s]*(.*)$/i);
+    if (tldrMatch) {
+      const tldrText = tldrMatch[1].trim();
+      if (config.autoReact) { try { await sock.sendMessage(jid, { react: { text: '📝', key: msg.key } }); } catch {} }
+      try { await require('./commands/free/summarize')(sock, msg, tldrText ? tldrText.split(/\s+/) : [], { isOwner: isOwner(msg) }); } catch (e) { console.error('[AutoAI:tldr]', e.message); }
+      return;
+    }
+
+    // .roast — "roast @user", "roast me"
+    const roastMatch = lower.match(/^roast\s+(.+)/i) || (lower.trim() === 'roast me' ? ['', 'me'] : null);
+    if (roastMatch) {
+      if (config.autoReact) { try { await sock.sendMessage(jid, { react: { text: '🔥', key: msg.key } }); } catch {} }
+      const roastArgs = roastMatch[1]?.trim() === 'me' ? [] : (roastMatch[1] || '').trim().split(/\s+/);
+      // For "roast me" — point back at the sender
+      if (roastMatch[1]?.trim() === 'me') {
+        const senderNum = getSender(msg).split('@')[0].split(':')[0];
+        try { await require('./commands/free/roast')(sock, msg, ['@' + senderNum], { isOwner: isOwner(msg) }); } catch (e) { console.error('[AutoAI:roast]', e.message); }
+      } else {
+        try { await require('./commands/free/roast')(sock, msg, roastArgs, { isOwner: isOwner(msg) }); } catch (e) { console.error('[AutoAI:roast]', e.message); }
+      }
+      return;
+    }
+
     return;
   }
 
