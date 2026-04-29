@@ -10,7 +10,22 @@ const antilinkMod    = require('./commands/group/antilink');
 const antiwordMod    = require('./commands/group/antiword');
 const waProtect      = require('./utils/waprotect');
 const antiban        = require('./utils/antiban');
+const autoProtect    = require('./utils/autoprotect');
 const { detectLink, extractUrl } = require('./utils/autoDownload');
+
+// ── Message cache for Anti-Delete (last 200 msgs per group) ───────────────────
+const msgCache = new Map(); // Map<jid, Map<msgId, messageContent>>
+const MSG_CACHE_LIMIT = 200;
+
+function cacheMessage(jid, msgId, content) {
+  if (!msgCache.has(jid)) msgCache.set(jid, new Map());
+  const c = msgCache.get(jid);
+  c.set(msgId, content);
+  if (c.size > MSG_CACHE_LIMIT) {
+    const oldest = c.keys().next().value;
+    c.delete(oldest);
+  }
+}
 
 // ── Lazy-load command registry ─────────────────────────────────────────────────
 const COMMANDS = {
@@ -82,15 +97,49 @@ const COMMANDS = {
   resetwarn:  () => require('./commands/group/warn'),
   clearwarn:  () => require('./commands/group/warn'),
 
+  // ── Tools: Sticker, Fancy Text, Password, Dice ────────────────────────────────
+  sticker:     () => require('./commands/free/sticker'),
+  s:           () => require('./commands/free/sticker'),
+  toimage:     () => require('./commands/free/toimage'),
+  toimg:       () => require('./commands/free/toimage'),
+  password:    () => require('./commands/free/password'),
+  pass:        () => require('./commands/free/password'),
+  genpass:     () => require('./commands/free/password'),
+  dice:        () => require('./commands/free/dice'),
+  roll:        () => require('./commands/free/dice'),
+  reverse:     () => require('./commands/free/reverse'),
+  rev:         () => require('./commands/free/reverse'),
+  flip:        () => require('./commands/free/reverse'),
+  aesthetic:   () => require('./commands/free/aesthetic'),
+  fancy:       () => require('./commands/free/aesthetic'),
+  font:        () => require('./commands/free/aesthetic'),
+
   // ── Owner ─────────────────────────────────────────────────────────────────────
-  botstats:   () => require('./commands/owner/botstats'),
-  stats:      () => require('./commands/owner/botstats'),
-  broadcast:  () => require('./commands/owner/broadcast'),
-  bc:         () => require('./commands/owner/broadcast'),
-  botowner:   () => require('./commands/owner/botowner'),
-  shutdown:   () => require('./commands/owner/shutdown'),
-  setname:    () => require('./commands/owner/setname'),
-  // NOTE: WA Protection is admin-panel-only — no WhatsApp commands
+  botstats:    () => require('./commands/owner/botstats'),
+  stats:       () => require('./commands/owner/botstats'),
+  broadcast:   () => require('./commands/owner/broadcast'),
+  bc:          () => require('./commands/owner/broadcast'),
+  botowner:    () => require('./commands/owner/botowner'),
+  shutdown:    () => require('./commands/owner/shutdown'),
+  setname:     () => require('./commands/owner/setname'),
+
+  // ── Auto-Protect (owner-only) ─────────────────────────────────────────────────
+  autoprotect:    () => require('./commands/owner/autoprotect'),
+  ap:             () => require('./commands/owner/autoprotect'),
+  autostatus:     () => require('./commands/owner/autoprotect'),
+  antiraid:       () => require('./commands/owner/autoprotect'),
+  antiflood:      () => require('./commands/owner/autoprotect'),
+  antidelete:     () => require('./commands/owner/autoprotect'),
+  nightmode:      () => require('./commands/owner/autoprotect'),
+  memberveto:     () => require('./commands/owner/autoprotect'),
+  newmemberveto:  () => require('./commands/owner/autoprotect'),
+  veto:           () => require('./commands/owner/autoprotect'),
+  ghostmode:      () => require('./commands/owner/autoprotect'),
+  ghost:          () => require('./commands/owner/autoprotect'),
+  antifake:       () => require('./commands/owner/autoprotect'),
+  antifakewa:     () => require('./commands/owner/autoprotect'),
+  autowarnkick:   () => require('./commands/owner/autoprotect'),
+  autowarn:       () => require('./commands/owner/autoprotect'),
 
   // ── Search ───────────────────────────────────────────────────────────────────
   ytsearch:   () => require('./commands/search/ytsearch'),
@@ -196,8 +245,26 @@ async function handler(sock, msg) {
   const sender = getSender(msg);
   const prefix = config.prefix;
 
+  // ── Cache message for Anti-Delete ───────────────────────────────────────────
+  if (jid?.endsWith('@g.us') && msg.key?.id) {
+    const content = msg.message?.conversation
+                 || msg.message?.extendedTextMessage?.text
+                 || msg.message?.imageMessage?.caption
+                 || msg.message?.videoMessage?.caption
+                 || (msg.message?.imageMessage   ? '[image]'   : null)
+                 || (msg.message?.videoMessage   ? '[video]'   : null)
+                 || (msg.message?.stickerMessage ? '[sticker]' : null)
+                 || (msg.message?.audioMessage   ? '[audio]'   : null)
+                 || (msg.message?.documentMessage ? `[file: ${msg.message.documentMessage.fileName || 'document'}]` : null)
+                 || null;
+    if (content) cacheMessage(jid, msg.key.id, content);
+  }
+
   // ── Auto-read (with jitter to avoid robot-scan fingerprint) ─────────────────
-  if (config.autoRead) {
+  // Ghost Mode overrides autoRead — suppress read receipts & presence entirely
+  if (autoProtect.isGhostMode()) {
+    // Do nothing — no read receipts, no online presence
+  } else if (config.autoRead) {
     try { await antiban.readWithJitter(sock, [msg.key]); } catch {}
   }
 
@@ -245,6 +312,18 @@ async function handler(sock, msg) {
   // ── Anti-spam ────────────────────────────────────────────────────────────────
   const spammed = await checkAntiSpam(sock, msg).catch(() => false);
   if (spammed) return;
+
+  // ── Auto-Protect: Anti-Flood ─────────────────────────────────────────────────
+  if (jid?.endsWith('@g.us') && !isOwner(msg)) {
+    const flooded = await autoProtect.checkAntiFlood(sock, msg).catch(() => false);
+    if (flooded) return;
+  }
+
+  // ── Auto-Protect: New Member Veto ────────────────────────────────────────────
+  if (jid?.endsWith('@g.us') && !isOwner(msg)) {
+    const vetoed = await autoProtect.checkVeto(sock, msg).catch(() => false);
+    if (vetoed) return;
+  }
 
   // ── Keyword auto-replies & Auto-Download (non-command messages) ──────────────
   if (!body.startsWith(prefix)) {
@@ -321,4 +400,46 @@ async function handler(sock, msg) {
   }
 }
 
+// ── Group-event handler (call from index.js on 'group-participants.update') ───
+async function groupEventHandler(sock, update) {
+  const { id: groupJid, participants, action } = update;
+
+  if (action === 'add') {
+    let groupMeta;
+    try { groupMeta = await sock.groupMetadata(groupJid); } catch {}
+
+    for (const participant of participants) {
+      // Anti-Fake-WA: check and kick fake numbers on join
+      if (groupMeta) {
+        await autoProtect.checkAndKickFake(sock, groupJid, participant, groupMeta).catch(() => {});
+      }
+
+      // New Member Veto: register quarantine
+      autoProtect.vetoMember(participant, groupJid);
+    }
+
+    // Anti-Raid: check if the batch join is suspicious
+    if (groupMeta) {
+      await autoProtect.checkAntiRaid(sock, groupJid, participants, groupMeta).catch(() => {});
+    }
+  }
+}
+
+// ── Deleted-message handler (call from index.js on message delete notif) ──────
+async function deletedMessageHandler(sock, deletedKey) {
+  const jid = deletedKey.remoteJid;
+  if (!jid?.endsWith('@g.us')) return;
+
+  const cached = msgCache.get(jid)?.get(deletedKey.id);
+  if (!cached) return;
+
+  let groupMeta;
+  try { groupMeta = await sock.groupMetadata(jid); } catch {}
+
+  await autoProtect.handleAntiDelete(sock, deletedKey, { conversation: cached }, groupMeta).catch(() => {});
+}
+
 module.exports = handler;
+module.exports.groupEventHandler   = groupEventHandler;
+module.exports.deletedMessageHandler = deletedMessageHandler;
+module.exports.startAutoProtectTickers = (sock) => autoProtect.startNightModeTicker(sock);

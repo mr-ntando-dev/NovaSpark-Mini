@@ -46,6 +46,7 @@ const handler    = require('./handler');
 const antiban    = require('./utils/antiban');
 const { decodeSession, clearSession } = require('./utils/session');
 const welcomeMod = require('./commands/group/welcome');
+const autoProtect = require('./utils/autoprotect');
 
 // ── Shared state (read/written by server.js) ──────────────────────────────────
 const botState = {
@@ -165,6 +166,9 @@ async function startBot() {
       botState.connected = true;
       botState.number    = sock.user?.id?.split(':')[0] || null;
       printOnline(botState.number || '?');
+
+      // ── Start Auto-Protect background tickers ────────────────────────────
+      handler.startAutoProtectTickers(sock);
     }
 
     if (connection === 'close') {
@@ -199,6 +203,15 @@ async function startBot() {
     if (type !== 'notify') return;
 
     for (const msg of messages) {
+      // ── Anti-Delete: intercept message revoke/delete notifications ───────────
+      if (msg.message?.protocolMessage?.type === 0 /* REVOKE */) {
+        const deletedKey = msg.message.protocolMessage.key;
+        if (deletedKey) {
+          await handler.deletedMessageHandler(sock, deletedKey).catch(function() {});
+        }
+        continue;
+      }
+
       if (!msg.message) continue;
 
       // ── Auto-status view ────────────────────────────────────────────────────
@@ -233,6 +246,10 @@ async function startBot() {
     if (action === 'remove') {
       await welcomeMod.onLeave(sock, id, participants).catch(function() {});
     }
+
+    // ── Auto-Protect: Anti-Raid, Member Veto, Anti-Fake ─────────────────────
+    await handler.groupEventHandler(sock, obj).catch(function() {});
+
 
     // ── Auto-notify: Promoted to admin ─────────────────────────────────────
     if (action === 'promote') {

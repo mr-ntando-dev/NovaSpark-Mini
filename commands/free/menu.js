@@ -90,18 +90,24 @@ module.exports = async (sock, msg, args) => {
   if (sub === 'tools') {
     return sock.sendMessage(jid, { text: [
       T, `${V}  🔧  *T O O L S   &   U T I L I T I E S*`, `${V}  ⚡ ${config.botName} v${config.botVersion}`, B, '',
-      row(P, 'ping',             '',          'Bot latency and uptime'),
-      row(P, 'calc <expr>',      '',          'Calculator'),
-      row(P, 'toss',             '',          'Flip a coin'),
-      row(P, '8ball <q>',        'eightball', 'Magic 8-ball'),
-      row(P, 'time [zone]',      '',          'Current time'),
-      row(P, 'weather <city>',   '',          'Live weather'),
-      row(P, 'fact',             '',          'Random fun fact'),
-      row(P, 'joke',             '',          'Random joke'),
-      row(P, 'quote',            '',          'Motivational quote'),
-      row(P, 'define <word>',    '',          'Dictionary lookup'),
-      row(P, 'tr <lang> <text>', 'translate', 'Translate text'),
-      row(P, 'qr <text>',        '',          'Generate QR code'),
+      row(P, 'ping',              '',              'Bot latency and uptime'),
+      row(P, 'calc <expr>',       '',              'Calculator'),
+      row(P, 'toss',              '',              'Flip a coin'),
+      row(P, 'dice [NdS]',        'roll',          'Roll dice  e.g. 2d6'),
+      row(P, '8ball <q>',         'eightball',     'Magic 8-ball'),
+      row(P, 'time [zone]',       '',              'Current time'),
+      row(P, 'weather <city>',    '',              'Live weather'),
+      row(P, 'fact',              '',              'Random fun fact'),
+      row(P, 'joke',              '',              'Random joke'),
+      row(P, 'quote',             '',              'Motivational quote'),
+      row(P, 'define <word>',     '',              'Dictionary lookup'),
+      row(P, 'tr <lang> <text>',  'translate',     'Translate text'),
+      row(P, 'qr <text>',         '',              'Generate QR code'),
+      row(P, 'password [len]',    'pass · genpass','Secure password generator'),
+      row(P, 'reverse <text>',    'rev',           'Reverse / flip / zalgo text'),
+      row(P, 'fancy <text>',      'aesthetic',     'Fancy Unicode text styles'),
+      row(P, 'sticker',           's',             'Convert image → sticker'),
+      row(P, 'toimage',           'toimg',         'Convert sticker → image'),
       '', DS, `_← ${P}menu  ·  ${P}menu dl  ·  ${P}menu group_`,
     ].join('\n') }, { quoted: msg });
   }
@@ -139,8 +145,24 @@ module.exports = async (sock, msg, args) => {
       row(P, 'setname <name>',  '',              'Change bot display name'),
       row(P, 'shutdown',        '',              'Power off the bot'),
       row(P, 'waprotect on/off','lock · unlock', 'WA Protection mode'),
+      '', `  🛡️ *〔 AUTO-PROTECT 〕*`, SL,
+      row(P, 'autoprotect',     'ap',            'Full auto-protect dashboard'),
+      row(P, 'antiraid on/off', '',              'Anti-Raid (mass-join detector)'),
+      row(P, 'antiflood on/off','',              'Anti-Flood (burst messages)'),
+      row(P, 'antidelete on/off','',             'Anti-Delete (recover deleted msgs)'),
+      row(P, 'nightmode on/off','',              'Night Mode (auto mute by hours)'),
+      row(P, 'memberveto on/off','veto',         'New member cooldown quarantine'),
+      row(P, 'ghostmode on/off','ghost',         'Ghost Mode (invisible reading)'),
+      row(P, 'antifake on/off', '',              'Anti-Fake-WA (remove fake numbers)'),
+      row(P, 'autowarnkick on/off','autowarn',   'Auto-kick at max warnings'),
       '', DS, `_← ${P}menu  ·  ${P}menu group_`,
     ].join('\n') }, { quoted: msg });
+  }
+
+  // ── Auto-Protect submenu ───────────────────────────────────────────────────
+  if (sub === 'protect' || sub === 'autoprotect' || sub === 'ap') {
+    const ap = require('../../utils/autoprotect');
+    return sock.sendMessage(jid, { text: ap.statusText(P) }, { quoted: msg });
   }
 
   if (sub === 'search' || sub === 'find') {
