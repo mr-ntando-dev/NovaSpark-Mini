@@ -339,7 +339,7 @@ async function _connectSocket(inst) {
     const { messages, type } = obj;
     if (type !== 'notify') return;
     for (const msg of messages) {
-      try { await handler.handleMessage(sock, msg); } catch (e) {
+      try { await handler(sock, msg); } catch (e) {
         console.error('[Handler]', e.message);
       }
     }
