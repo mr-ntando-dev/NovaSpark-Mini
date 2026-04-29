@@ -206,6 +206,8 @@ async function _connectSocket(inst) {
     if (!inst.socketReady) {
       // Mark socket as ready on first connection.update — the pairing watcher
       // (started above when the socket was created) polls this flag.
+      // This fires on 'connecting' (the very first WS event from Baileys),
+      // so the pairing watcher unblocks as soon as the TCP connection opens.
       inst.socketReady = true;
     }
 
@@ -256,6 +258,16 @@ async function _connectSocket(inst) {
       }
 
       if (code === DisconnectReason.restartRequired) {
+        if (!inst.destroyed) setTimeout(() => _connectSocket(inst), 2000);
+        return;
+      }
+
+      // If we disconnected before ever getting a QR or connecting (i.e. during
+      // the pairing/QR flow), retry quickly so the user doesn't wait for the
+      // full exponential back-off while the /api/qr endpoint is still polling.
+      if (!inst.number && inst.attempt === 0) {
+        _log(`🔁 Early disconnect (${inst.phone}, code ${code || '?'}) before QR/open — retrying in 2 s`);
+        inst.attempt++;
         if (!inst.destroyed) setTimeout(() => _connectSocket(inst), 2000);
         return;
       }

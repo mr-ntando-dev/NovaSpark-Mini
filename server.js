@@ -156,9 +156,11 @@ app.get('/api/qr', async (req, res) => {
     inst = await sm.startBotForPhone(phone);
   }
 
-  // Wait up to 20 s for socket to initialise and QR to appear
+  // Wait up to 50 s for socket to initialise and QR to appear.
+  // Baileys connectTimeoutMs is 60 s — on Render free tier the WA WebSocket
+  // handshake alone can take 15-25 s, so 20 s was not enough.
   if (!inst.qr && !inst.connected) {
-    const deadline = Date.now() + 20000;
+    const deadline = Date.now() + 50000;
     await new Promise(resolve => {
       const tick = setInterval(() => {
         if (inst.qr || inst.connected || Date.now() > deadline) { clearInterval(tick); resolve(); }
@@ -167,7 +169,7 @@ app.get('/api/qr', async (req, res) => {
   }
 
   if (inst.connected) return res.json({ connected: true, qr: null });
-  if (!inst.qr)       return res.json({ qr: null, connected: false, waiting: true });
+  if (!inst.qr)       return res.json({ qr: null, connected: false, waiting: true, retryAfter: 5 });
 
   try {
     const QRCode  = require('qrcode');
@@ -432,11 +434,12 @@ async function loadQR() {
     }
 
     if (!d.qr) {
-      area.innerHTML = \`<div class="waiting"><span class="spinner"></span>Waiting for QR from WhatsApp server…</div>
-        <div style="text-align:center;margin-top:12px"><button class="refresh-btn" onclick="loadQR()">🔄 Refresh</button></div>
-        <p style="text-align:center;color:#555;font-size:.76rem;margin-top:8px">QR codes rotate every ~20 s. Refreshing automatically…</p>\`;
+      const retryMs = (d.retryAfter || 5) * 1000;
+      area.innerHTML = \`<div class="waiting"><span class="spinner"></span>Connecting to WhatsApp servers… this can take up to 30 s on first run.</div>
+        <div style="text-align:center;margin-top:12px"><button class="refresh-btn" onclick="loadQR()">🔄 Refresh now</button></div>
+        <p style="text-align:center;color:#555;font-size:.76rem;margin-top:8px">Retrying automatically in \${d.retryAfter || 5} s…</p>\`;
       clearTimeout(qrRefreshInterval);
-      qrRefreshInterval = setTimeout(loadQR, 3000);
+      qrRefreshInterval = setTimeout(loadQR, retryMs);
       return;
     }
 
