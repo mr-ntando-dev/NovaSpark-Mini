@@ -155,19 +155,25 @@ async function _connectSocket(inst) {
     if (!inst.socketReady) {
       inst.socketReady = true;
       // ── Pair-request watcher: fires once socket is ready ─────────────────
-      // We poll here because the pairRequest may be set by server.js AFTER
-      // socketReady is already true (race), so connection.update would never
-      // fire again to catch it. Polling is reliable.
+      // Single polling loop — the only place pairRequest is consumed.
+      // The legacy synchronous path below has been removed to prevent the
+      // double-call race condition where both paths nulled pairRequest and
+      // called requestPairingCode simultaneously.
       ;(async () => {
         const deadline = Date.now() + 35000;
         while (Date.now() < deadline) {
           if (inst.destroyed || inst.connected) break;
           if (inst.pairRequest && !state.creds?.registered) {
             const req = inst.pairRequest;
-            inst.pairRequest = null;
+            inst.pairRequest = null;                // clear ONCE, here only
+            if (!req.phone) {
+              req.reject(new Error('Pairing phone number is empty'));
+              break;
+            }
             try {
               await new Promise(r => setTimeout(r, 1500));
               const code = await sock.requestPairingCode(req.phone);
+              if (!code) throw new Error('Baileys returned an empty pairing code');
               _log(`🔑 Pairing code for +${req.phone}: ${code}`);
               req.resolve(code);
             } catch (e) {
@@ -178,23 +184,13 @@ async function _connectSocket(inst) {
           }
           await new Promise(r => setTimeout(r, 400));
         }
+        // If we timed out while still holding a request, reject it cleanly
+        if (inst.pairRequest) {
+          const req = inst.pairRequest;
+          inst.pairRequest = null;
+          req.reject(new Error('Pairing code request timed out — socket never became ready'));
+        }
       })();
-    }
-
-    // Handle pending pair request that arrived BEFORE socketReady was set
-    // (legacy path kept for safety — also handles already-registered sockets)
-    if (inst.pairRequest && !state.creds?.registered) {
-      const req = inst.pairRequest;
-      inst.pairRequest = null;
-      try {
-        await new Promise(r => setTimeout(r, 1500));
-        const code = await sock.requestPairingCode(req.phone);
-        _log(`🔑 Pairing code for +${req.phone}: ${code}`);
-        req.resolve(code);
-      } catch (e) {
-        console.error('[Pair]', e.message);
-        req.reject(e);
-      }
     }
 
     if (connection === 'open') {
@@ -203,6 +199,29 @@ async function _connectSocket(inst) {
       inst.number    = sock.user?.id?.split(':')[0] || null;
       _log(`✅ Bot online: +${inst.number || inst.phone}`);
       handler.startAutoProtectTickers(sock);
+
+      // ── Notify owner that this session is now live ────────────────────────
+      try {
+        const ownerNum = [].concat(config.ownerNumber)[0];
+        if (ownerNum) {
+          const ownerJid  = String(ownerNum).replace(/\D/g, '') + '@s.whatsapp.net';
+          const botNumber = inst.number || inst.phone;
+          await sock.sendMessage(ownerJid, {
+            text: [
+              `⚡ *NovaSpark Mini — Session Online*`,
+              ``,
+              `✅ Bot number *+${botNumber}* has successfully paired and is now live.`,
+              ``,
+              `🕐 Time: ${new Date().toLocaleString('en-GB', { timeZone: config.timezone })}`,
+              `📱 Type *.menu* to see all commands.`,
+              ``,
+              `_⚡ NovaSpark Mini by Dev-Ntando_`,
+            ].join('\n'),
+          });
+        }
+      } catch (notifyErr) {
+        console.error('[SessionManager] owner notification failed:', notifyErr.message);
+      }
     }
 
     if (connection === 'close') {
