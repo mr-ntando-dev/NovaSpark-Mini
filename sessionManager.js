@@ -152,9 +152,37 @@ async function _connectSocket(inst) {
       inst.qr = null;
     }
 
-    if (!inst.socketReady) inst.socketReady = true;
+    if (!inst.socketReady) {
+      inst.socketReady = true;
+      // ── Pair-request watcher: fires once socket is ready ─────────────────
+      // We poll here because the pairRequest may be set by server.js AFTER
+      // socketReady is already true (race), so connection.update would never
+      // fire again to catch it. Polling is reliable.
+      ;(async () => {
+        const deadline = Date.now() + 35000;
+        while (Date.now() < deadline) {
+          if (inst.destroyed || inst.connected) break;
+          if (inst.pairRequest && !state.creds?.registered) {
+            const req = inst.pairRequest;
+            inst.pairRequest = null;
+            try {
+              await new Promise(r => setTimeout(r, 1500));
+              const code = await sock.requestPairingCode(req.phone);
+              _log(`🔑 Pairing code for +${req.phone}: ${code}`);
+              req.resolve(code);
+            } catch (e) {
+              console.error('[Pair]', e.message);
+              req.reject(e);
+            }
+            break;
+          }
+          await new Promise(r => setTimeout(r, 400));
+        }
+      })();
+    }
 
-    // Handle pending pair request (phone pairing code flow)
+    // Handle pending pair request that arrived BEFORE socketReady was set
+    // (legacy path kept for safety — also handles already-registered sockets)
     if (inst.pairRequest && !state.creds?.registered) {
       const req = inst.pairRequest;
       inst.pairRequest = null;

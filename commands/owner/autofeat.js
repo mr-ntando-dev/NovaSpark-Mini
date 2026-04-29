@@ -309,6 +309,90 @@ module.exports = async (sock, msg, args, ctx) => {
     return ok(sock, jid, msg, '🧹 Auto-Clean DB', on);
   }
 
+  // ── .autoread ─────────────────────────────────────────────────────────────
+  if (cmd === 'autoread') {
+    const on = parseOnOff(args[0]);
+    if (on === null) {
+      return sock.sendMessage(jid, {
+        text: [
+          `👁️ *Auto-Read:* ${config.autoRead ? '🟢 ON' : '🔴 OFF'}`,
+          ``,
+          `Automatically marks every incoming message as read (blue ticks).`,
+          ``,
+          `📌 *Usage:*  \`${P}autoread on/off\``,
+          ``,
+          `⚠️ _Changes take effect immediately but do not survive restart._`,
+          `   _To make it permanent, set_ \`AUTO_READ=false\` _in your env._`,
+          `_⚡ NovaSpark Mini_`,
+        ].join('\n'),
+      }, { quoted: msg });
+    }
+    config.autoRead = on;
+    return ok(sock, jid, msg, '👁️ Auto-Read', on);
+  }
+
+  // ── .autotyping ───────────────────────────────────────────────────────────
+  if (cmd === 'autotyping' || cmd === 'autocompose') {
+    const on = parseOnOff(args[0]);
+    if (on === null) {
+      return sock.sendMessage(jid, {
+        text: [
+          `⌨️ *Auto-Typing:* ${config.autoTyping ? '🟢 ON' : '🔴 OFF'}`,
+          ``,
+          `Shows "typing…" indicator before each bot reply.`,
+          ``,
+          `📌 *Usage:*  \`${P}autotyping on/off\``,
+          `_⚡ NovaSpark Mini_`,
+        ].join('\n'),
+      }, { quoted: msg });
+    }
+    config.autoTyping = on;
+    return ok(sock, jid, msg, '⌨️ Auto-Typing', on);
+  }
+
+  // ── .antispam ─────────────────────────────────────────────────────────────
+  if (cmd === 'antispam') {
+    const on = parseOnOff(args[0]);
+    if (on === null) {
+      return sock.sendMessage(jid, {
+        text: [
+          `🚫 *Anti-Spam:* ${config.antiSpam ? '🟢 ON' : '🔴 OFF'}`,
+          ``,
+          `Rate limit: ${config.antiSpamLimit} messages / ${config.antiSpamWindow}s per user.`,
+          ``,
+          `📌 *Usage:*`,
+          `  \`${P}antispam on/off\``,
+          `  \`${P}antispam on [limit] [windowSecs]\``,
+          `  _example:_ \`${P}antispam on 5 10\``,
+          `_⚡ NovaSpark Mini_`,
+        ].join('\n'),
+      }, { quoted: msg });
+    }
+    config.antiSpam = on;
+    if (args[1] && !isNaN(args[1])) config.antiSpamLimit  = Math.max(1, parseInt(args[1], 10));
+    if (args[2] && !isNaN(args[2])) config.antiSpamWindow = Math.max(1, parseInt(args[2], 10));
+    return ok(sock, jid, msg, '🚫 Anti-Spam', on);
+  }
+
+  // ── .autostatusview ───────────────────────────────────────────────────────
+  if (cmd === 'autostatusview' || cmd === 'statusview' || cmd === 'autostatus-view') {
+    const on = parseOnOff(args[0]);
+    if (on === null) {
+      return sock.sendMessage(jid, {
+        text: [
+          `👀 *Auto Status View:* ${config.autoStatusView ? '🟢 ON' : '🔴 OFF'}`,
+          ``,
+          `Automatically views all contacts' WhatsApp statuses.`,
+          ``,
+          `📌 *Usage:*  \`${P}autostatusview on/off\``,
+          `_⚡ NovaSpark Mini_`,
+        ].join('\n'),
+      }, { quoted: msg });
+    }
+    config.autoStatusView = on;
+    return ok(sock, jid, msg, '👀 Auto Status View', on);
+  }
+
   // ── Fallback: show dashboard ───────────────────────────────────────────────
   return sock.sendMessage(jid, { text: autoFeat.statusText(P) }, { quoted: msg });
 };

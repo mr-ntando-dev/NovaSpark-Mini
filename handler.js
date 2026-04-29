@@ -124,6 +124,11 @@ const COMMANDS = {
   shutdown:    () => require('./commands/owner/shutdown'),
   setname:     () => require('./commands/owner/setname'),
 
+  // ── Pairing (owner-only) ─────────────────────────────────────────────────────
+  pair:           () => require('./commands/owner/pair'),
+  paircode:       () => require('./commands/owner/pair'),
+  addbot:         () => require('./commands/owner/pair'),
+
   // ── Auto-Update & Hot-Reload (owner-only) ────────────────────────────────────
   update:         () => require('./commands/owner/update'),
   hotreload:      () => require('./commands/owner/update'),
@@ -143,6 +148,12 @@ const COMMANDS = {
   autoaway:       () => require('./commands/owner/autofeat'),
   autoclean:      () => require('./commands/owner/autofeat'),
   autocleandb:    () => require('./commands/owner/autofeat'),
+  autoread:       () => require('./commands/owner/autofeat'),
+  autotyping:     () => require('./commands/owner/autofeat'),
+  autocompose:    () => require('./commands/owner/autofeat'),
+  antispam:       () => require('./commands/owner/autofeat'),
+  autostatusview: () => require('./commands/owner/autofeat'),
+  statusview:     () => require('./commands/owner/autofeat'),
 
   // ── Auto-Protect (owner-only) ─────────────────────────────────────────────────
   autoprotect:    () => require('./commands/owner/autoprotect'),
