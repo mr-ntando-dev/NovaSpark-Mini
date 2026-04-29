@@ -117,7 +117,7 @@ function socketOptions() {
     browser: ['NovaSpark', 'Chrome', '120.0.0'],
 
     // Presence: appear online as a real user would
-    markOnlineonConnect: true,
+    markOnlineOnConnect: true,
 
     // Realistic keep-alive (WA Web uses ~20-30 s)
     keepAliveIntervalMs: 20_000 + _jitter(5000),

@@ -22,6 +22,7 @@ const {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  DEFAULT_CONNECTION_CONFIG,
 } = require('@whiskeysockets/baileys');
 
 const config    = require('./config');
@@ -121,7 +122,11 @@ async function _connectSocket(inst) {
   if (inst.destroyed) return;
 
   const { state, saveCreds } = await useMultiFileAuthState(inst.sessionDir);
-  const { version }          = await fetchLatestBaileysVersion();
+
+  // Use bundled version — avoids a slow outbound network call on every socket
+  // creation (fetchLatestBaileysVersion hits an external server and can stall
+  // for several seconds on Render free tier, causing the 30 s pairing timeout).
+  const version = DEFAULT_CONNECTION_CONFIG.version;
 
   const sock = makeWASocket({
     version,
@@ -135,6 +140,52 @@ async function _connectSocket(inst) {
   inst.socket      = sock;
   inst.socketReady = false;
   inst.qr          = null;
+
+  // ── Start pairing-code watcher immediately after socket is created ─────────
+  // We no longer wait for connection.update to set socketReady. The watcher
+  // starts here and polls until pairRequest is set by server.js, then calls
+  // requestPairingCode as soon as the socket has fired its first connection.update
+  // (which sets socketReady = true). This prevents the 30 s server.js timeout
+  // from firing before the watcher even has a chance to run.
+  ;(async () => {
+    // Wait for first connection.update to fire (max 30 s)
+    const readyDeadline = Date.now() + 30000;
+    while (!inst.socketReady && !inst.destroyed && Date.now() < readyDeadline) {
+      await new Promise(r => setTimeout(r, 300));
+    }
+    if (inst.destroyed) return;
+
+    const pairDeadline = Date.now() + 28000;
+    while (Date.now() < pairDeadline) {
+      if (inst.destroyed || inst.connected) break;
+      if (inst.pairRequest && !state.creds?.registered) {
+        const req = inst.pairRequest;
+        inst.pairRequest = null;
+        if (!req.phone) {
+          req.reject(new Error('Pairing phone number is empty'));
+          break;
+        }
+        try {
+          await new Promise(r => setTimeout(r, 800));
+          const code = await sock.requestPairingCode(req.phone);
+          if (!code) throw new Error('Baileys returned an empty pairing code');
+          _log(`🔑 Pairing code for +${req.phone}: ${code}`);
+          req.resolve(code);
+        } catch (e) {
+          console.error('[Pair]', e.message);
+          req.reject(e);
+        }
+        break;
+      }
+      await new Promise(r => setTimeout(r, 300));
+    }
+    // Reject any leftover request after deadline
+    if (inst.pairRequest) {
+      const req = inst.pairRequest;
+      inst.pairRequest = null;
+      req.reject(new Error('Pairing timed out — socket did not receive a pairing request in time'));
+    }
+  })();
 
   sock.ev.on('creds.update', saveCreds);
 
@@ -153,44 +204,9 @@ async function _connectSocket(inst) {
     }
 
     if (!inst.socketReady) {
+      // Mark socket as ready on first connection.update — the pairing watcher
+      // (started above when the socket was created) polls this flag.
       inst.socketReady = true;
-      // ── Pair-request watcher: fires once socket is ready ─────────────────
-      // Single polling loop — the only place pairRequest is consumed.
-      // The legacy synchronous path below has been removed to prevent the
-      // double-call race condition where both paths nulled pairRequest and
-      // called requestPairingCode simultaneously.
-      ;(async () => {
-        const deadline = Date.now() + 35000;
-        while (Date.now() < deadline) {
-          if (inst.destroyed || inst.connected) break;
-          if (inst.pairRequest && !state.creds?.registered) {
-            const req = inst.pairRequest;
-            inst.pairRequest = null;                // clear ONCE, here only
-            if (!req.phone) {
-              req.reject(new Error('Pairing phone number is empty'));
-              break;
-            }
-            try {
-              await new Promise(r => setTimeout(r, 1500));
-              const code = await sock.requestPairingCode(req.phone);
-              if (!code) throw new Error('Baileys returned an empty pairing code');
-              _log(`🔑 Pairing code for +${req.phone}: ${code}`);
-              req.resolve(code);
-            } catch (e) {
-              console.error('[Pair]', e.message);
-              req.reject(e);
-            }
-            break;
-          }
-          await new Promise(r => setTimeout(r, 400));
-        }
-        // If we timed out while still holding a request, reject it cleanly
-        if (inst.pairRequest) {
-          const req = inst.pairRequest;
-          inst.pairRequest = null;
-          req.reject(new Error('Pairing code request timed out — socket never became ready'));
-        }
-      })();
     }
 
     if (connection === 'open') {
