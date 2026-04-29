@@ -107,6 +107,7 @@ async function startBotForPhone(phone) {
     socket:      null,
     pairRequest: null,
     qr:          null,
+    qrAt:        null,   // timestamp of last QR update (ms); used by /api/qr for staleness detection
     startedAt:   Date.now(),
     attempt:     0,
     destroyed:   false,
@@ -133,6 +134,7 @@ async function _connectSocket(inst) {
     auth:              state,
     logger:            pino({ level: 'silent' }),
     printQRInTerminal: false,
+    mobile:            false,
     generateHighQualityLinkPreview: true,
     ...antiban.socketOptions(),
   });
@@ -140,47 +142,63 @@ async function _connectSocket(inst) {
   inst.socket      = sock;
   inst.socketReady = false;
   inst.qr          = null;
+  inst.qrAt        = null;
 
   // ── Start pairing-code watcher immediately after socket is created ─────────
-  // We no longer wait for connection.update to set socketReady. The watcher
-  // starts here and polls until pairRequest is set by server.js, then calls
-  // requestPairingCode as soon as the socket has fired its first connection.update
-  // (which sets socketReady = true). This prevents the 30 s server.js timeout
-  // from firing before the watcher even has a chance to run.
+  // The watcher is bound to THIS socket instance. It waits until the socket
+  // has reached the 'connecting' or 'open' state (socketReady === true AND
+  // inst.socket === sock — ensures we are still on the same socket, not a
+  // reconnected one). If the socket closes before we get a chance to call
+  // requestPairingCode, we bail out WITHOUT clearing inst.pairRequest so that
+  // the next reconnected socket's watcher can pick it up.
   ;(async () => {
-    // Wait for first connection.update to fire (max 30 s)
-    const readyDeadline = Date.now() + 30000;
-    while (!inst.socketReady && !inst.destroyed && Date.now() < readyDeadline) {
+    // Wait for first connection.update with connection === 'connecting' (max 35 s)
+    const readyDeadline = Date.now() + 35000;
+    while (!inst.socketReady && !inst.destroyed && inst.socket === sock && Date.now() < readyDeadline) {
       await new Promise(r => setTimeout(r, 300));
     }
-    if (inst.destroyed) return;
+    // If destroyed, or this socket was replaced by a reconnect, exit quietly.
+    // Do NOT clear inst.pairRequest — the new socket's watcher will handle it.
+    if (inst.destroyed || inst.socket !== sock) return;
 
     const pairDeadline = Date.now() + 28000;
     while (Date.now() < pairDeadline) {
       if (inst.destroyed || inst.connected) break;
+      // If this socket was replaced, exit without touching pairRequest
+      if (inst.socket !== sock) return;
+
       if (inst.pairRequest && !state.creds?.registered) {
         const req = inst.pairRequest;
-        inst.pairRequest = null;
+        // Do NOT clear inst.pairRequest yet — only clear after we know we will
+        // handle it (prevents a reconnect race where both watchers try to claim it)
         if (!req.phone) {
+          inst.pairRequest = null;
           req.reject(new Error('Pairing phone number is empty'));
           break;
         }
         try {
+          // Small delay to let the WS handshake settle
           await new Promise(r => setTimeout(r, 800));
+          // Check again: socket may have died during the 800 ms wait
+          if (inst.socket !== sock || inst.destroyed) return;
+          inst.pairRequest = null;
           const code = await sock.requestPairingCode(req.phone);
           if (!code) throw new Error('Baileys returned an empty pairing code');
           _log(`🔑 Pairing code for +${req.phone}: ${code}`);
           req.resolve(code);
         } catch (e) {
           console.error('[Pair]', e.message);
+          // Only clear pairRequest if this socket is still active; otherwise
+          // let the new socket's watcher retry.
+          if (inst.socket === sock) inst.pairRequest = null;
           req.reject(e);
         }
         break;
       }
       await new Promise(r => setTimeout(r, 300));
     }
-    // Reject any leftover request after deadline
-    if (inst.pairRequest) {
+    // Reject leftover request only if this is still the active socket
+    if (inst.pairRequest && inst.socket === sock) {
       const req = inst.pairRequest;
       inst.pairRequest = null;
       req.reject(new Error('Pairing timed out — socket did not receive a pairing request in time'));
@@ -196,18 +214,22 @@ async function _connectSocket(inst) {
     const { connection, lastDisconnect } = update;
 
     if (update.qr) {
-      inst.qr = update.qr;
+      // Always store the latest QR and timestamp it.
+      // WhatsApp QR codes expire in ~20 s — the /api/qr endpoint exposes
+      // qrAt so clients can detect staleness and re-poll.
+      inst.qr   = update.qr;
+      inst.qrAt = Date.now();
     }
 
     if (connection === 'open' || update.isNewLogin) {
       inst.qr = null;
     }
 
-    if (!inst.socketReady) {
-      // Mark socket as ready on first connection.update — the pairing watcher
-      // (started above when the socket was created) polls this flag.
-      // This fires on 'connecting' (the very first WS event from Baileys),
-      // so the pairing watcher unblocks as soon as the TCP connection opens.
+    // Only mark the socket as ready when the WS connection is actually alive.
+    // Setting socketReady on 'close' unblocks the pairing watcher while the
+    // socket is dead, which causes requestPairingCode to fail with "Connection
+    // Closed". We only unblock the watcher on 'connecting' or 'open'.
+    if (!inst.socketReady && (connection === 'connecting' || connection === 'open')) {
       inst.socketReady = true;
     }
 

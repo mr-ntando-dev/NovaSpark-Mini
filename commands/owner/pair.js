@@ -18,48 +18,78 @@
  */
 'use strict';
 
-const config = require('../../config');
-const http   = require('http');
+const config         = require('../../config');
+const sessionManager = require('../../sessionManager');
 
-// ── Internal HTTP helper (loopback — no external request) ────────────────────
-function localPost(path, body) {
-  return new Promise((resolve, reject) => {
-    const data    = JSON.stringify(body);
-    const options = {
-      hostname: '127.0.0.1',
-      port:     config.port || 3000,
-      path,
-      method:   'POST',
-      headers:  {
-        'Content-Type':   'application/json',
-        'Content-Length': Buffer.byteLength(data),
-      },
-    };
-    const req = http.request(options, res => {
-      let raw = '';
-      res.on('data', chunk => { raw += chunk; });
-      res.on('end', () => {
-        try { resolve({ status: res.statusCode, body: JSON.parse(raw) }); }
-        catch { resolve({ status: res.statusCode, body: { error: raw } }); }
-      });
+// ── Direct sessionManager helpers (no HTTP loopback — avoids port binding
+//    issues on Render, Railway, Heroku and other cloud platforms) ──────────────
+
+async function smPair(phone) {
+  let inst = sessionManager.getBot(phone);
+
+  if (inst && inst.connected)
+    return { status: 409, body: { error: 'This number is already connected and running!' } };
+
+  if (!inst || inst.destroyed) {
+    inst = await sessionManager.startBotForPhone(phone);
+  }
+
+  // Wait up to 40 s for the socket to reach 'connecting' state
+  if (!inst.socketReady && !inst.connected) {
+    const deadline = Date.now() + 40000;
+    await new Promise(resolve => {
+      const tick = setInterval(() => {
+        if (inst.socketReady || inst.connected || Date.now() > deadline) { clearInterval(tick); resolve(); }
+      }, 400);
     });
-    req.on('error', reject);
-    req.write(data);
-    req.end();
-  });
+  }
+
+  if (inst.connected)
+    return { status: 409, body: { error: 'This number is already connected and running!' } };
+
+  if (!inst.socket || (!inst.socketReady && !inst.connected))
+    return { status: 503, body: { error: 'WhatsApp connection timed out. Please try again in a few seconds.' } };
+
+  if (inst.pairRequest)
+    return { status: 429, body: { error: 'A pairing request is already in progress for this number. Please wait.' } };
+
+  try {
+    const code = await new Promise((resolve, reject) => {
+      inst.pairRequest = { phone, resolve, reject };
+      setTimeout(() => {
+        if (inst.pairRequest) {
+          inst.pairRequest = null;
+          reject(new Error('Pairing code request timed out. Please try again.'));
+        }
+      }, 65000);
+    });
+    if (!code) throw new Error('Empty code returned — socket may already be registered.');
+    return { status: 200, body: { code } };
+  } catch (e) {
+    if (inst.pairRequest) inst.pairRequest = null;
+    const msg = e.message || '';
+    if (msg.includes('registered') || msg.includes('already') || msg.includes('state')) {
+      return { status: 409, body: { error: 'Session already linked. Ask an admin to delete the session if you want to re-pair.' } };
+    }
+    if (msg.toLowerCase().includes('connection') || msg.toLowerCase().includes('closed') || msg.toLowerCase().includes('timeout')) {
+      return { status: 503, body: { error: 'WhatsApp dropped the connection before the pairing code could be generated. Please try again.' } };
+    }
+    return { status: 500, body: { error: 'Failed to generate pairing code: ' + msg } };
+  }
 }
 
-function localGet(path) {
-  return new Promise((resolve, reject) => {
-    http.get({ hostname: '127.0.0.1', port: config.port || 3000, path }, res => {
-      let raw = '';
-      res.on('data', chunk => { raw += chunk; });
-      res.on('end', () => {
-        try { resolve({ status: res.statusCode, body: JSON.parse(raw) }); }
-        catch { resolve({ status: res.statusCode, body: { error: raw } }); }
-      });
-    }).on('error', reject);
-  });
+async function smStatus() {
+  const all       = sessionManager.getAllBots();
+  const snapshot  = sessionManager.getPublicSnapshot ? sessionManager.getPublicSnapshot() : all;
+  return {
+    status: 200,
+    body: {
+      bot:      config.botName,
+      version:  config.botVersion,
+      uptime:   Math.floor(process.uptime()),
+      sessions: snapshot,
+    },
+  };
 }
 
 // ── Format pairing code as XXXX-XXXX ─────────────────────────────────────────
@@ -93,7 +123,7 @@ module.exports = async (sock, msg, args, ctx) => {
   if (sub === 'status' || sub === 'info') {
     let statusText;
     try {
-      const r  = await localGet('/api/status');
+      const r  = await smStatus();
       const d  = r.body;
       const sessions = (d.sessions || []);
       const connected = sessions.filter(s => s.connected).length;
@@ -164,13 +194,13 @@ module.exports = async (sock, msg, args, ctx) => {
       `⏳ *Requesting pairing code for:*`,
       `   📱 +${phone}`,
       ``,
-      `_This may take up to 30 seconds…_`,
+      `_This may take up to 60 seconds on first pair…_`,
       `_⚡ NovaSpark Mini_`,
     ].join('\n'),
   }, { quoted: msg });
 
   try {
-    const r = await localPost('/api/pair', { phone });
+    const r = await smPair(phone);
 
     // ── Already connected ──────────────────────────────────────────────────
     if (r.status === 409) {

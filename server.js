@@ -81,36 +81,50 @@ app.post('/api/pair', async (req, res) => {
     inst = await sm.startBotForPhone(phone);
   }
 
-  // Wait up to 25 s for the socket to initialise
+  // Wait up to 40 s for the socket to reach 'connecting' state.
+  // On free-tier hosts (Render, Railway) the WA WebSocket handshake can take
+  // 15-25 s. We only unblock once socketReady is true (set on 'connecting' or
+  // 'open' — never on 'close'), so we know the socket is actually alive.
   if (!inst.socketReady) {
-    const deadline = Date.now() + 25000;
+    const deadline = Date.now() + 40000;
     await new Promise(resolve => {
       const tick = setInterval(() => {
-        if (inst.socketReady || Date.now() > deadline) { clearInterval(tick); resolve(); }
-      }, 500);
+        if (inst.socketReady || inst.connected || Date.now() > deadline) { clearInterval(tick); resolve(); }
+      }, 400);
     });
   }
 
-  if (!inst.socket || !inst.socketReady)
-    return res.status(503).json({ error: 'Bot socket failed to initialise. Please wait a moment and try again.' });
+  if (!inst.socket || (!inst.socketReady && !inst.connected))
+    return res.status(503).json({ error: 'WhatsApp connection timed out. The server may be slow — please wait 10 seconds and try again.' });
+
+  // If the session is already connected (e.g. creds exist and auto-reconnected)
+  if (inst.connected)
+    return res.status(409).json({ error: 'This number is already connected and running!' });
 
   if (inst.pairRequest)
     return res.status(429).json({ error: 'A pairing request is already in progress for this number. Please wait.' });
 
   try {
-    await new Promise(r => setTimeout(r, 500));
     const code = await new Promise((resolve, reject) => {
       inst.pairRequest = { phone, resolve, reject };
-      // Timeout safety
-      setTimeout(() => reject(new Error('Pairing code request timed out after 30 s.')), 30000);
+      // Safety timeout: slightly longer than the watcher's own deadline (35 s ready + 28 s pair)
+      setTimeout(() => {
+        if (inst.pairRequest) {
+          inst.pairRequest = null;
+          reject(new Error('Pairing code request timed out. Please try again.'));
+        }
+      }, 65000);
     });
     if (!code) throw new Error('Empty code returned — socket may already be registered.');
     res.json({ code });
   } catch (e) {
-    inst.pairRequest = null;
+    if (inst.pairRequest) inst.pairRequest = null;
     const msg = e.message || '';
     if (msg.includes('registered') || msg.includes('already') || msg.includes('state')) {
       return res.status(409).json({ error: 'Session already linked. If you want to re-pair, ask an admin to delete this session.' });
+    }
+    if (msg.toLowerCase().includes('connection') || msg.toLowerCase().includes('closed') || msg.toLowerCase().includes('timeout')) {
+      return res.status(503).json({ error: 'WhatsApp dropped the connection before the pairing code could be generated. Please wait a few seconds and try again.' });
     }
     res.status(500).json({ error: 'Failed to generate pairing code: ' + msg });
   }
@@ -156,11 +170,11 @@ app.get('/api/qr', async (req, res) => {
     inst = await sm.startBotForPhone(phone);
   }
 
-  // Wait up to 50 s for socket to initialise and QR to appear.
-  // Baileys connectTimeoutMs is 60 s — on Render free tier the WA WebSocket
-  // handshake alone can take 15-25 s, so 20 s was not enough.
+  // Wait up to 55 s for socket to initialise and QR to appear.
+  // Baileys connectTimeoutMs is 60 s — on Render/Railway free tier the WA
+  // WebSocket handshake can take 15-30 s.
   if (!inst.qr && !inst.connected) {
-    const deadline = Date.now() + 50000;
+    const deadline = Date.now() + 55000;
     await new Promise(resolve => {
       const tick = setInterval(() => {
         if (inst.qr || inst.connected || Date.now() > deadline) { clearInterval(tick); resolve(); }
@@ -169,12 +183,22 @@ app.get('/api/qr', async (req, res) => {
   }
 
   if (inst.connected) return res.json({ connected: true, qr: null });
-  if (!inst.qr)       return res.json({ qr: null, connected: false, waiting: true, retryAfter: 5 });
+
+  // If still no QR, tell the client to keep polling
+  if (!inst.qr) return res.json({ qr: null, connected: false, waiting: true, retryAfter: 5 });
+
+  // Discard QRs that are older than 18 s — WhatsApp expires them at ~20 s.
+  // Tell the client to keep polling; Baileys will fire a fresh QR via connection.update.
+  const qrAge = inst.qrAt ? (Date.now() - inst.qrAt) : 0;
+  if (qrAge > 18000) {
+    return res.json({ qr: null, connected: false, waiting: true, retryAfter: 3 });
+  }
 
   try {
     const QRCode  = require('qrcode');
     const dataUrl = await QRCode.toDataURL(inst.qr, { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } });
-    res.json({ qr: dataUrl, connected: false });
+    // Include qrAt so the frontend can auto-refresh before the code expires
+    res.json({ qr: dataUrl, connected: false, qrAt: inst.qrAt, qrExpiresIn: Math.max(0, 20000 - qrAge) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
