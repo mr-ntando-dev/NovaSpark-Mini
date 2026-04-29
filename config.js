@@ -13,7 +13,7 @@ module.exports = {
 
   // ── Bot ────────────────────────────────────────────────────────────────────
   botName:    process.env.BOT_NAME    || 'NovaSpark Mini',
-  botVersion: '2.0.0',
+  botVersion: '3.0.0',
   prefix:     process.env.PREFIX      || '.',
   timezone:   process.env.TZ          || 'Africa/Harare',
 

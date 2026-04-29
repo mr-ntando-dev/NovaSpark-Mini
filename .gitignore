@@ -4,3 +4,5 @@ database/
 .env
 *.tmp
 *.log
+.bak
+*.bak

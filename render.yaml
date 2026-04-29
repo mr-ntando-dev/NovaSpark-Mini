@@ -1,7 +1,9 @@
 ##############################################################
-#  NovaSpark Mini — render.yaml
-#  Deploy as a Web Service. Bot pairs via browser at /pair.
-#  No SESSION_ID needed — session saves to disk automatically.
+#  NovaSpark Mini v3 — render.yaml  (Multi-User Server)
+#  Deploy as a Web Service.
+#  Multiple users can pair at /pair — each gets their own bot.
+#  Sessions saved to ./sessions/<phone>/  on disk automatically.
+#  Only admin can delete sessions via /admin panel.
 ##############################################################
 
 services:
@@ -39,7 +41,15 @@ services:
       - key: AUTO_TYPING
         value: "true"
 
-      # SESSION_ID — only needed if migrating from NovaSpark Bot.
-      # Leave blank for fresh deploys; session is saved automatically after pairing.
-      # - key: SESSION_ID
-      #   sync: false
+      # SESSIONS_ROOT — where all user session dirs are stored.
+      # Default: ./sessions   (each user gets ./sessions/<phone>/)
+      # - key: SESSIONS_ROOT
+      #   value: "./sessions"
+
+      # ADMIN credentials — change these before deploying!
+      - key: ADMIN_USERNAME
+        value: "devntando"
+      # - key: ADMIN_PASSWORD
+      #   sync: false          # set in Render dashboard secrets
+      # - key: ADMIN_SECRET
+      #   sync: false          # session cookie secret

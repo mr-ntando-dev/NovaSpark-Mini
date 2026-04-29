@@ -51,124 +51,104 @@ function requireAdmin(req, res, next) {
 // ── Health (Render keep-alive) ────────────────────────────────────────────────
 app.get('/health', (_, res) => res.json({ status: 'ok', uptime: process.uptime() }));
 
-// ── Bot status ────────────────────────────────────────────────────────────────
+// ── Bot status (multi-user public snapshot) ───────────────────────────────────
 app.get('/api/status', (_, res) => {
-  // botState is imported lazily to avoid circular-require issues at startup
-  const { botState } = require('./index');
+  const sm = require('./sessionManager');
   res.json({
-    bot:       config.botName,
-    version:   config.botVersion,
-    uptime:    Math.floor(process.uptime()),
-    started:   new Date(START).toISOString(),
-    connected: botState.connected,
-    number:    botState.number,
+    bot:      config.botName,
+    version:  config.botVersion,
+    uptime:   Math.floor(process.uptime()),
+    started:  new Date(START).toISOString(),
+    sessions: sm.getPublicSnapshot(),
   });
 });
 
-// ── POST /api/pair ─────────────────────────────────────────────────────────────
+// ── POST /api/pair — create / resume a session for this phone number ──────────
 app.post('/api/pair', async (req, res) => {
   const phone = String(req.body.phone || '').replace(/\D/g, '');
   if (!phone || phone.length < 7)
     return res.status(400).json({ error: 'Please enter a valid phone number (country code + number, no +).' });
 
-  const { botState } = require('./index');
+  const sm   = require('./sessionManager');
+  let   inst = sm.getBot(phone);
 
-  if (botState.connected)
-    return res.status(409).json({ error: 'Bot is already connected! No need to pair again.' });
+  // If already connected for this number, nothing to do
+  if (inst && inst.connected)
+    return res.status(409).json({ error: 'This number is already connected and running!' });
 
-  // ── Wait up to 25 s for the socket to initialise ─────────────────────────
-  if (!botState.socketReady) {
+  // Start (or resume) a session for this phone
+  if (!inst || inst.destroyed) {
+    inst = await sm.startBotForPhone(phone);
+  }
+
+  // Wait up to 25 s for the socket to initialise
+  if (!inst.socketReady) {
     const deadline = Date.now() + 25000;
-    await new Promise((resolve) => {
+    await new Promise(resolve => {
       const tick = setInterval(() => {
-        if (botState.socketReady || Date.now() > deadline) {
-          clearInterval(tick);
-          resolve();
-        }
+        if (inst.socketReady || Date.now() > deadline) { clearInterval(tick); resolve(); }
       }, 500);
     });
   }
 
-  if (!botState.socket || !botState.socketReady)
+  if (!inst.socket || !inst.socketReady)
     return res.status(503).json({ error: 'Bot socket failed to initialise. Please wait a moment and try again.' });
 
-  if (botState.pairRequest)
-    return res.status(429).json({ error: 'A pairing request is already in progress. Please wait.' });
+  if (inst.pairRequest)
+    return res.status(429).json({ error: 'A pairing request is already in progress for this number. Please wait.' });
 
   try {
     await new Promise(r => setTimeout(r, 500));
-    const code = await botState.socket.requestPairingCode(phone);
+    const code = await new Promise((resolve, reject) => {
+      inst.pairRequest = { phone, resolve, reject };
+      // Timeout safety
+      setTimeout(() => reject(new Error('Pairing code request timed out after 30 s.')), 30000);
+    });
     if (!code) throw new Error('Empty code returned — socket may already be registered.');
     res.json({ code });
   } catch (e) {
-    // If the error suggests already registered / wrong state, give actionable message
+    inst.pairRequest = null;
     const msg = e.message || '';
     if (msg.includes('registered') || msg.includes('already') || msg.includes('state')) {
-      return res.status(409).json({
-        error: 'The bot session may already be linked or is in a bad state. ' +
-               'Clear the session first using the button on the pair page, then try again.',
-      });
+      return res.status(409).json({ error: 'Session already linked. If you want to re-pair, ask an admin to delete this session.' });
     }
     res.status(500).json({ error: 'Failed to generate pairing code: ' + msg });
   }
 });
 
-// ── POST /api/pair/reset — wipe session so user can pair fresh ────────────────
+// ── POST /api/pair/reset — DISABLED for regular users in multi-user mode ──────
+// Only admins may delete sessions via DELETE /admin/api/session/:phone
 app.post('/api/pair/reset', (req, res) => {
-  const { botState }              = require('./index');
-  const { clearSession }          = require('./utils/session');
-  const pathMod                   = require('path');
-  const fsMod                     = require('fs');
-  const sessionDir                = pathMod.resolve(config.sessionDir);
+  res.status(403).json({ error: 'Session deletion is restricted to admins only. Contact the server admin to remove your session.' });
+});
 
-  if (botState.connected)
-    return res.status(409).json({ error: 'Bot is connected — disconnect first before resetting session.' });
-
-  try {
-    // Clear entire session directory
-    if (fsMod.existsSync(sessionDir)) {
-      fsMod.readdirSync(sessionDir).forEach(f => {
-        try { fsMod.unlinkSync(pathMod.join(sessionDir, f)); } catch {}
-      });
-    }
-    botState.qr          = null;
-    botState.socketReady = false;
-    botState.socket      = null;
-
-    // Restart the bot process after 1 s
-    setTimeout(() => {
-      const { startBot } = require('./index');
-      if (typeof startBot === 'function') startBot();
-    }, 1000);
-
-    res.json({ ok: true, message: 'Session cleared. Bot is restarting — refresh the page in 5 seconds.' });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
+// ── GET /api/pair/connected?phone=<digits> ────────────────────────────────────
+// Polls whether a specific phone's bot session is connected.
+// Falls back to checking any connected bot when no phone is provided.
+app.get('/api/pair/connected', (req, res) => {
+  const sm    = require('./sessionManager');
+  const phone = String(req.query.phone || '').replace(/\D/g, '');
+  if (phone) {
+    const inst = sm.getBot(phone);
+    return res.json({ connected: !!(inst && inst.connected), number: inst ? inst.number : null });
   }
+  // Legacy: return first connected bot if any
+  const all = sm.getAllBots();
+  const connected = all.find(b => b.connected);
+  res.json({ connected: !!connected, number: connected ? connected.number : null });
 });
 
-// ── GET /api/pair/connected — long-poll until bot comes online ─────────────────
-// The browser polls this every 3 s after the user enters the pairing code.
-// Returns { connected: true, number } when the bot goes online.
-app.get('/api/pair/connected', (_, res) => {
-  const { botState } = require('./index');
-  res.json({ connected: botState.connected, number: botState.number });
-});
-
-// ── GET /api/qr — returns QR as a base64 PNG data URL ─────────────────────────
-app.get('/api/qr', async (_, res) => {
-  const { botState } = require('./index');
-  if (botState.connected)
-    return res.json({ connected: true });
-  if (!botState.qr)
-    return res.json({ qr: null, connected: false });
+// ── GET /api/qr?phone=<digits> — per-phone QR as base64 PNG data URL ──────────
+app.get('/api/qr', async (req, res) => {
+  const sm    = require('./sessionManager');
+  const phone = String(req.query.phone || '').replace(/\D/g, '');
+  const inst  = phone ? sm.getBot(phone) : null;
+  if (!inst) return res.json({ qr: null, connected: false, error: 'No session found for this number.' });
+  if (inst.connected) return res.json({ connected: true });
+  if (!inst.qr)       return res.json({ qr: null, connected: false });
   try {
-    const QRCode = require('qrcode');
-    const dataUrl = await QRCode.toDataURL(botState.qr, {
-      width: 280,
-      margin: 2,
-      color: { dark: '#000000', light: '#ffffff' },
-    });
+    const QRCode  = require('qrcode');
+    const dataUrl = await QRCode.toDataURL(inst.qr, { width: 280, margin: 2, color: { dark: '#000000', light: '#ffffff' } });
     res.json({ qr: dataUrl, connected: false });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -190,63 +170,95 @@ function landingHTML() {
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>⚡ NovaSpark Mini</title>
+  <title>⚡ NovaSpark Mini — Multi-User Server</title>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d0d0d;color:#e0e0e0;min-height:100vh;display:flex;align-items:center;justify-content:center}
-    .card{background:#161616;border:1px solid #2a2a2a;border-radius:16px;padding:44px;max-width:520px;width:90%;text-align:center;box-shadow:0 8px 40px rgba(0,0,0,.5)}
-    h1{font-size:2rem;background:linear-gradient(135deg,#f0c040,#f08020);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:8px}
-    .sub{color:#777;margin-bottom:28px;font-size:.95rem}
-    .status-row{display:flex;align-items:center;justify-content:center;gap:8px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:30px;padding:9px 20px;margin-bottom:28px;font-size:.88rem;width:fit-content;margin-left:auto;margin-right:auto}
-    .dot{width:10px;height:10px;border-radius:50%;background:#f0c040;animation:pulse 1.5s infinite}
-    .dot.green{background:#4caf50;animation:none}
-    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d0d0d;color:#e0e0e0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
+    .card{background:#161616;border:1px solid #2a2a2a;border-radius:16px;padding:38px 36px;max-width:600px;width:100%;text-align:center;box-shadow:0 8px 40px rgba(0,0,0,.5)}
+    h1{font-size:2rem;background:linear-gradient(135deg,#f0c040,#f08020);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:6px}
+    .sub{color:#777;margin-bottom:24px;font-size:.92rem}
+    .badge{display:inline-flex;align-items:center;gap:6px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:20px;padding:6px 16px;font-size:.8rem;color:#888;margin-bottom:26px}
+    /* Server stats bar */
+    .stats-bar{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:26px}
+    .stat{background:#111;border:1px solid #222;border-radius:10px;padding:10px 18px;min-width:100px}
+    .stat-val{font-size:1.4rem;font-weight:700;color:#f0c040}
+    .stat-lbl{font-size:.73rem;color:#555;margin-top:2px}
+    /* Session list */
+    .sessions-box{background:#111;border:1px solid #1e1e1e;border-radius:10px;padding:14px;margin-bottom:22px;text-align:left;max-height:220px;overflow-y:auto}
+    .sessions-title{font-size:.8rem;color:#666;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #1e1e1e}
+    .session-row{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #141414}
+    .session-row:last-child{border-bottom:none}
+    .session-num{font-size:.88rem;color:#ccc;font-family:monospace}
+    .session-badge{font-size:.75rem;padding:3px 9px;border-radius:12px;font-weight:600}
+    .session-badge.on{background:#0a2a0a;color:#4caf50;border:1px solid #1a4a1a}
+    .session-badge.off{background:#1a0808;color:#f44336;border:1px solid #3a1010}
+    .session-up{font-size:.73rem;color:#555}
+    .empty-msg{color:#444;font-size:.82rem;text-align:center;padding:14px 0}
+    /* CTA */
     .btn{display:inline-block;padding:13px 34px;background:linear-gradient(135deg,#f0c040,#f08020);color:#000;font-weight:700;border-radius:8px;text-decoration:none;font-size:1rem;transition:opacity .2s}
     .btn:hover{opacity:.82}
-    .links{margin-top:22px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
-    .link{color:#777;text-decoration:none;font-size:.82rem;border:1px solid #2a2a2a;padding:6px 14px;border-radius:20px;transition:all .2s}
+    .links{margin-top:18px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+    .link{color:#777;text-decoration:none;font-size:.8rem;border:1px solid #2a2a2a;padding:5px 13px;border-radius:20px;transition:all .2s}
     .link:hover{border-color:#f0c040;color:#f0c040}
-    footer{margin-top:30px;color:#444;font-size:.75rem}
+    footer{margin-top:22px;color:#444;font-size:.73rem}
   </style>
 </head>
 <body>
 <div class="card">
   <h1>⚡ NovaSpark Mini</h1>
-  <p class="sub">WhatsApp MD Bot · Powered by Baileys · By Dev-Ntando</p>
-  <div class="status-row" id="statusRow">
-    <span class="dot" id="statusDot"></span>
-    <span id="statusText">Checking status…</span>
+  <p class="sub">Multi-User WhatsApp Bot Server · By Dev-Ntando</p>
+  <div class="badge">🌐 Multi-User Mode · v${config.botVersion}</div>
+
+  <div class="stats-bar">
+    <div class="stat"><div class="stat-val" id="totalCount">…</div><div class="stat-lbl">Total Bots</div></div>
+    <div class="stat"><div class="stat-val" id="onlineCount">…</div><div class="stat-lbl">Online</div></div>
+    <div class="stat"><div class="stat-val" id="serverUp">…</div><div class="stat-lbl">Server Uptime</div></div>
   </div>
-  <a href="/pair" class="btn" id="pairLink">🔗 Pair Your WhatsApp</a>
+
+  <div class="sessions-box">
+    <div class="sessions-title">📱 Running Bot Sessions (phone numbers masked for privacy)</div>
+    <div id="sessionsList"><div class="empty-msg">Loading…</div></div>
+  </div>
+
+  <a href="/pair" class="btn">🔗 Add Your Bot (Pair)</a>
   <div class="links">
-    <a href="/api/status" class="link">📊 API Status</a>
-    <a href="/health"    class="link">🏥 Health</a>
-    <a href="/admin"     class="link">🔐 Admin</a>
+    <a href="/api/status" class="link">📊 API</a>
+    <a href="/health"     class="link">🏥 Health</a>
+    <a href="/admin"      class="link">🔐 Admin</a>
   </div>
   <footer>NovaSpark Mini v${config.botVersion} · github.com/dev-modder/NovaSpark-Mini</footer>
 </div>
+
 <script>
-async function checkStatus() {
+function fmtUp(s) {
+  const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;
+  return (h?h+'h ':'')+(m?m+'m ':'')+sec+'s';
+}
+
+async function refreshStatus() {
   try {
     const d = await (await fetch('/api/status')).json();
-    const dot  = document.getElementById('statusDot');
-    const txt  = document.getElementById('statusText');
-    const link = document.getElementById('pairLink');
-    if (d.connected) {
-      dot.className = 'dot green';
-      txt.textContent = '✅ Online — +' + d.number;
-      link.textContent = '✅ Bot is connected';
-      link.style.background = '#1a3a1a';
-      link.style.color = '#4caf50';
-      link.style.pointerEvents = 'none';
+    const sessions = d.sessions || [];
+    document.getElementById('totalCount').textContent  = sessions.length;
+    document.getElementById('onlineCount').textContent = sessions.filter(s=>s.connected).length;
+    document.getElementById('serverUp').textContent    = fmtUp(d.uptime||0);
+    const list = document.getElementById('sessionsList');
+    if (sessions.length === 0) {
+      list.innerHTML = '<div class="empty-msg">No bots connected yet — be the first! 🚀</div>';
     } else {
-      dot.className = 'dot';
-      txt.textContent = 'Not connected — visit /pair';
+      list.innerHTML = sessions.map(s => \`
+        <div class="session-row">
+          <span class="session-num">\${s.maskedPhone}</span>
+          <span class="session-badge \${s.connected?'on':'off'}">\${s.connected?'🟢 Online':'🔴 Offline'}</span>
+          <span class="session-up">⏱ \${fmtUp(s.uptime||0)}</span>
+        </div>\`).join('');
     }
-  } catch {}
+  } catch(e) {
+    document.getElementById('sessionsList').innerHTML = '<div class="empty-msg">Could not reach server.</div>';
+  }
 }
-checkStatus();
-setInterval(checkStatus, 5000);
+refreshStatus();
+setInterval(refreshStatus, 6000);
 </script>
 </body>
 </html>`;
@@ -328,8 +340,7 @@ function pairingHTML() {
     <button class="btn" id="pairBtn" onclick="startPairing()">⚡ Get Pairing Code</button>
     <div id="result"></div>
     <div style="margin-top:18px;padding-top:14px;border-top:1px solid #1e1e1e">
-      <p style="color:#444;font-size:.76rem;margin-bottom:8px">⚠️ Not getting a code? WhatsApp notification not arriving? Clear the session and try again.</p>
-      <button class="refresh-btn" onclick="resetSession()" id="resetBtn">🗑️ Clear Session &amp; Re-pair</button>
+      <p style="color:#444;font-size:.76rem">⚠️ Already paired this number? It will reconnect automatically. Each number runs as its own independent bot on this server.</p>
     </div>
   </div>
 
@@ -449,7 +460,7 @@ async function startPairing() {
   <div class="waiting"><span class="spinner"></span>Waiting for WhatsApp to confirm pairing…</div>
 </div>\`;
 
-    startConnectedPoll('waitingBox');
+    startConnectedPoll('waitingBox', phone);
 
   } catch(e) {
     res.innerHTML = '<div class="error-box">⚠️ Network error: ' + e.message + '</div>';
@@ -457,12 +468,13 @@ async function startPairing() {
   }
 }
 
-// ── Poll /api/pair/connected until bot is online ──────────────────────────────
-function startConnectedPoll(targetId) {
+// ── Poll /api/pair/connected?phone= until bot is online ──────────────────────
+function startConnectedPoll(targetId, phone) {
   if (pollTimer) clearInterval(pollTimer);
+  const url = '/api/pair/connected' + (phone ? '?phone=' + encodeURIComponent(phone) : '');
   pollTimer = setInterval(async () => {
     try {
-      const d = await (await fetch('/api/pair/connected')).json();
+      const d = await (await fetch(url)).json();
       if (d.connected) {
         clearInterval(pollTimer);
         clearTimeout(qrRefreshInterval);
@@ -491,42 +503,9 @@ function copyCode(el) {
   });
 }
 
-async function resetSession() {
-  const btn = document.getElementById('resetBtn');
-  if (!confirm('This will delete the current session so you can pair a new number. Continue?')) return;
-  btn.disabled = true;
-  btn.textContent = '⏳ Clearing…';
-  try {
-    const r = await fetch('/api/pair/reset', { method: 'POST' });
-    const d = await r.json();
-    if (d.ok) {
-      document.getElementById('result').innerHTML =
-        '<div class="waiting"><span class="spinner"></span>' + d.message + '</div>';
-      setTimeout(() => location.reload(), 5000);
-    } else {
-      alert('Reset failed: ' + (d.error || 'Unknown error'));
-      btn.disabled = false;
-      btn.textContent = '🗑️ Clear Session & Re-pair';
-    }
-  } catch(e) {
-    alert('Network error: ' + e.message);
-    btn.disabled = false;
-    btn.textContent = '🗑️ Clear Session & Re-pair';
-  }
-}
+// Session reset is admin-only in multi-user mode — no function here
 
-// Pre-check: if already connected, show that immediately
-(async () => {
-  try {
-    const d = await (await fetch('/api/pair/connected')).json();
-    if (d.connected) {
-      document.getElementById('result').innerHTML = successHTML(d.number);
-      document.getElementById('pairBtn').disabled = true;
-      document.getElementById('pairBtn').textContent = '✅ Already Connected';
-      document.getElementById('qr-area').innerHTML = successHTML(d.number);
-    }
-  } catch {}
-})();
+// In multi-user mode each phone is independent — no global pre-check needed
 </script>
 </body>
 </html>`;
@@ -565,23 +544,22 @@ app.post('/admin/logout', requireAdmin, (req, res) => {
   req.session.destroy(() => res.redirect('/admin/login'));
 });
 
-// GET /admin — main dashboard
+// GET /admin — main dashboard (multi-user)
 app.get('/admin', requireAdmin, (req, res) => {
-  const { botState } = require('./index');
-  res.send(adminDashboardHTML(botState));
+  const sm = require('./sessionManager');
+  res.send(adminDashboardHTML(sm.getAdminSnapshot()));
 });
 
-// ── /admin/api/status — full status JSON for polling ─────────────────────────
+// ── /admin/api/status — full status JSON for admin polling ───────────────────
 app.get('/admin/api/status', requireAdmin, (req, res) => {
-  const { botState } = require('./index');
+  const sm = require('./sessionManager');
   res.json({
-    connected:  botState.connected,
-    number:     botState.number,
-    uptime:     Math.floor(process.uptime()),
-    started:    new Date(START).toISOString(),
-    bot:        config.botName,
-    version:    config.botVersion,
-    protect:    waProtect.getAll(),
+    uptime:   Math.floor(process.uptime()),
+    started:  new Date(START).toISOString(),
+    bot:      config.botName,
+    version:  config.botVersion,
+    protect:  waProtect.getAll(),
+    sessions: sm.getAdminSnapshot(),
   });
 });
 
@@ -617,6 +595,19 @@ app.post('/admin/api/protect/blocklist', requireAdmin, (req, res) => {
   if (action === 'add')    waProtect.addBlock(jid);
   if (action === 'remove') waProtect.removeBlock(jid);
   res.json({ ok: true, blockList: waProtect.getBlockList() });
+});
+
+// ── DELETE /admin/api/session/:phone — admin-only session deletion ────────────
+app.delete('/admin/api/session/:phone', requireAdmin, async (req, res) => {
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  if (!phone) return res.status(400).json({ error: 'Phone number required.' });
+  try {
+    const sm = require('./sessionManager');
+    await sm.destroySession(phone);
+    res.json({ ok: true, message: `Session for ${phone} has been deleted.` });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -673,8 +664,27 @@ function adminLoginHTML(errorMsg, next) {
 </html>`;
 }
 
-function adminDashboardHTML(botState) {
+function adminDashboardHTML(sessions) {
   const p = waProtect.getAll();
+  // Build session rows for initial render (JS will refresh via poll)
+  const sessionRows = sessions.map(s => {
+    const badge = s.connected
+      ? '<span style="color:#4caf50;font-weight:700">🟢 Online</span>'
+      : '<span style="color:#f44336">🔴 Offline</span>';
+    const num = s.number ? '+' + s.number : s.phone;
+    const up  = s.uptime;
+    const upStr = (Math.floor(up/3600) ? Math.floor(up/3600)+'h ' : '') +
+                  (Math.floor((up%3600)/60) ? Math.floor((up%3600)/60)+'m ' : '') +
+                  (up%60) + 's';
+    return `<tr data-phone="${s.phone}">
+      <td><code style="color:#f0c040">${num}</code></td>
+      <td>${badge}</td>
+      <td style="color:#888;font-size:.82rem">${upStr}</td>
+      <td style="color:#555;font-size:.76rem">${new Date(s.startedAt).toLocaleString()}</td>
+      <td><button class="del-btn" onclick="deleteSession('${s.phone}')">🗑️ Delete</button></td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5" style="color:#444;text-align:center;padding:20px">No active sessions</td></tr>`;
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -744,6 +754,8 @@ function adminDashboardHTML(botState) {
     /* Save button */
     .save-btn{margin-top:14px;padding:10px 24px;background:linear-gradient(135deg,#f0c040,#f08020);color:#000;font-weight:700;border:none;border-radius:7px;cursor:pointer;font-size:.88rem;transition:opacity .2s}
     .save-btn:hover{opacity:.85}
+    .del-btn{padding:5px 12px;background:#1a0606;border:1px solid #4a1010;color:#ff7070;border-radius:6px;cursor:pointer;font-size:.78rem;transition:all .2s}
+    .del-btn:hover{background:#2a0808;border-color:#f44336}
     /* Feedback */
     .feedback{font-size:.8rem;margin-top:8px;min-height:18px;color:#4caf50}
     .feedback.err{color:#f44336}
@@ -769,7 +781,8 @@ function adminDashboardHTML(botState) {
 <main>
   <!-- Tabs -->
   <div class="tabs">
-    <button class="tab active" onclick="showTab('status',this)">📊 Status</button>
+    <button class="tab active" onclick="showTab('sessions',this)">🤖 Sessions</button>
+    <button class="tab" onclick="showTab('status',this)">📊 Status</button>
     <button class="tab" onclick="showTab('lock',this)">🔒 Master Lock</button>
     <button class="tab" onclick="showTab('modes',this)">🎛️ Modes</button>
     <button class="tab" onclick="showTab('lists',this)">📋 Lists</button>
@@ -778,12 +791,34 @@ function adminDashboardHTML(botState) {
     <button class="tab" onclick="showTab('links',this)">🔗 Links</button>
   </div>
 
+  <!-- ── TAB: Sessions ── -->
+  <div id="tab-sessions" class="panel active">
+    <h2>🤖 Running Bot Sessions</h2>
+    <div class="card">
+      <div class="card-title">📱 Connected WhatsApp Numbers</div>
+      <div class="card-desc">All active sessions on this server. Only admins can delete sessions. Users cannot remove their own bots.</div>
+      <table id="sessionsTable" style="width:100%;border-collapse:collapse;margin-top:14px;font-size:.86rem">
+        <thead>
+          <tr style="border-bottom:1px solid #2a2a2a;color:#666;text-align:left">
+            <th style="padding:8px 6px">📱 Number</th>
+            <th style="padding:8px 6px">Status</th>
+            <th style="padding:8px 6px">Uptime</th>
+            <th style="padding:8px 6px">Started</th>
+            <th style="padding:8px 6px">Action</th>
+          </tr>
+        </thead>
+        <tbody id="sessionsBody">${sessionRows}</tbody>
+      </table>
+      <div class="feedback" id="sessionFb" style="margin-top:10px"></div>
+    </div>
+  </div>
+
   <!-- ── TAB: Status ── -->
-  <div id="tab-status" class="panel active">
+  <div id="tab-status" class="panel">
     <h2>📊 Bot Status</h2>
     <div class="stat-grid">
-      <div class="stat"><div class="stat-label">Connection</div><div class="stat-value" id="sConn">${botState.connected ? '🟢 Online' : '🔴 Offline'}</div></div>
-      <div class="stat"><div class="stat-label">Phone Number</div><div class="stat-value muted" id="sNum">${botState.number ? '+'+botState.number : '—'}</div></div>
+      <div class="stat"><div class="stat-label">Sessions Online</div><div class="stat-value" id="sConn">${sessions.filter(s=>s.connected).length} / ${sessions.length}</div></div>
+      <div class="stat"><div class="stat-label">Active Numbers</div><div class="stat-value muted" id="sNum">${sessions.filter(s=>s.connected).map(s=>'+'+s.number).join(', ') || '—'}</div></div>
       <div class="stat"><div class="stat-label">Uptime</div><div class="stat-value muted" id="sUp">—</div></div>
       <div class="stat"><div class="stat-label">Bot</div><div class="stat-value muted">${config.botName} v${config.botVersion}</div></div>
       <div class="stat"><div class="stat-label">Master Lock</div><div class="stat-value" id="sLock">${p.waProtect ? '<span style="color:#f44336">🔒 ON</span>' : '<span style="color:#4caf50">🔓 OFF</span>'}</div></div>
@@ -1080,10 +1115,54 @@ async function listAction(listType, action, jid, inputId, tagsId, fbId) {
 }
 
 // ── Status poll every 5 s ─────────────────────────────────────────────────────
+// ── Sessions table renderer ───────────────────────────────────────────────────
+function renderSessions(sessions) {
+  const tbody = document.getElementById('sessionsBody');
+  if (!tbody) return;
+  if (!sessions || sessions.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" style="color:#444;text-align:center;padding:20px">No active sessions</td></tr>';
+    return;
+  }
+  tbody.innerHTML = sessions.map(s => {
+    const badge = s.connected
+      ? '<span style="color:#4caf50;font-weight:700">🟢 Online</span>'
+      : '<span style="color:#f44336">🔴 Offline</span>';
+    const num   = s.number ? '+' + s.number : s.phone;
+    const up    = s.uptime || 0;
+    const upStr = (Math.floor(up/3600) ? Math.floor(up/3600)+'h ' : '') +
+                  (Math.floor((up%3600)/60) ? Math.floor((up%3600)/60)+'m ' : '') +
+                  (up%60) + 's';
+    const started = new Date(s.startedAt).toLocaleString();
+    return \`<tr data-phone="\${s.phone}">
+      <td><code style="color:#f0c040">\${num}</code></td>
+      <td>\${badge}</td>
+      <td style="color:#888;font-size:.82rem">\${upStr}</td>
+      <td style="color:#555;font-size:.76rem">\${started}</td>
+      <td><button class="del-btn" onclick="deleteSession('\${s.phone}')">🗑️ Delete</button></td>
+    </tr>\`;
+  }).join('');
+}
+
+// ── Admin: delete a session ───────────────────────────────────────────────────
+async function deleteSession(phone) {
+  if (!confirm('Delete session for ' + phone + '?\\nThis will disconnect and permanently remove this bot. Cannot be undone.')) return;
+  try {
+    const r = await fetch('/admin/api/session/' + phone, { method: 'DELETE' });
+    const d = await r.json();
+    if (d.ok) {
+      flash('sessionFb', '✅ Session deleted: ' + phone);
+      pollStatus();
+    } else {
+      flash('sessionFb', '⚠️ ' + (d.error || 'Delete failed'), true);
+    }
+  } catch(e) { flash('sessionFb', '⚠️ Network error: ' + e.message, true); }
+}
+
 async function pollStatus() {
   try {
     const d = await (await fetch('/admin/api/status')).json();
     applyState(d);
+    if (d.sessions) renderSessions(d.sessions);
   } catch {}
 }
 pollStatus();
@@ -1093,14 +1172,6 @@ setInterval(pollStatus, 5000);
 </html>`;
 }
 
-function startServer() {
-  const port = config.port;
-  app.listen(port, () => {
-    _orig.log(`🌐 Web server on port ${port} — http://localhost:${port}/pair`);
-    _orig.log(`🔐 Admin panel     — http://localhost:${port}/admin  [${config.adminUsername}]`);
-    _orig.log(`🛡️  WA Protection  — currently ${waProtect.isActive() ? 'ON' : 'OFF'}`);
-  });
-}
-
-const _orig = { log: console.log };
-module.exports = { startServer, app };
+// ── Export the bare express app so index.js can call app.listen() ─────────────
+// (index.js owns the port binding for multi-user mode)
+module.exports = app;

@@ -1,6 +1,6 @@
 /**
- * ⚡ NovaSpark Mini v2.0.0 — CYBER-MD Menu
- * Image banner + vCard fake-quote. Different layout from NovaSpark-Bot.
+ * ⚡ NovaSpark Mini v3.0.0 — CYBER-MD Menu
+ * Multi-User Server edition. Image banner + vCard fake-quote.
  * By Dev-Ntando
  */
 'use strict';
@@ -203,7 +203,7 @@ module.exports = async (sock, msg, args) => {
   const caption = [
     T,
     `${V}  ⚡ *N O V A S P A R K   M I N I*`,
-    `${V}  v${config.botVersion} · Multi-Device · 2026`,
+    `${V}  v${config.botVersion} · 🌐 Multi-User Server · 2026`,
     TM,
     `${V}  ${greeting()}, *+${sender}*`,
     B, '',
@@ -242,7 +242,7 @@ module.exports = async (sock, msg, args) => {
     `📂 *${P}menu ai*  ·  *${P}menu dl*  ·  *${P}menu tools*`,
     `   *${P}menu search*  ·  *${P}menu group*  ·  *${P}menu owner*`,
     '',
-    `_⚡ NovaSpark Mini v${config.botVersion} — by Dev-Ntando_`,
+    `_⚡ NovaSpark Mini v${config.botVersion} · Multi-User Server — by Dev-Ntando_`,
   ].join('\n');
 
   // ── Load menu image ──────────────────────────────────────────────────────────
