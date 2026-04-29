@@ -142,13 +142,36 @@ app.get('/api/pair/connected', (req, res) => {
 app.get('/api/qr', async (req, res) => {
   const sm    = require('./sessionManager');
   const phone = String(req.query.phone || '').replace(/\D/g, '');
-  const inst  = phone ? sm.getBot(phone) : null;
-  if (!inst) return res.json({ qr: null, connected: false, error: 'No session found for this number.' });
-  if (inst.connected) return res.json({ connected: true });
-  if (!inst.qr)       return res.json({ qr: null, connected: false });
+
+  if (!phone || phone.length < 7)
+    return res.status(400).json({ error: 'Phone number required. Include country code, no +.' });
+
+  let inst = sm.getBot(phone);
+
+  // If already fully connected, nothing to scan
+  if (inst && inst.connected) return res.json({ connected: true, qr: null });
+
+  // Auto-start a session if one doesn't exist yet
+  if (!inst || inst.destroyed) {
+    inst = await sm.startBotForPhone(phone);
+  }
+
+  // Wait up to 20 s for socket to initialise and QR to appear
+  if (!inst.qr && !inst.connected) {
+    const deadline = Date.now() + 20000;
+    await new Promise(resolve => {
+      const tick = setInterval(() => {
+        if (inst.qr || inst.connected || Date.now() > deadline) { clearInterval(tick); resolve(); }
+      }, 400);
+    });
+  }
+
+  if (inst.connected) return res.json({ connected: true, qr: null });
+  if (!inst.qr)       return res.json({ qr: null, connected: false, waiting: true });
+
   try {
     const QRCode  = require('qrcode');
-    const dataUrl = await QRCode.toDataURL(inst.qr, { width: 280, margin: 2, color: { dark: '#000000', light: '#ffffff' } });
+    const dataUrl = await QRCode.toDataURL(inst.qr, { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } });
     res.json({ qr: dataUrl, connected: false });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -346,9 +369,11 @@ function pairingHTML() {
 
   <!-- ── QR Code Tab ─────────────────────────────────────────────────────── -->
   <div class="tab-panel" id="tab-qr">
-    <div id="qr-area">
-      <div class="waiting"><span class="spinner"></span>Loading QR code…</div>
-    </div>
+    <label for="qr-phone">Phone number <span style="color:#555">(with country code, no +)</span></label>
+    <input id="qr-phone" type="tel" placeholder="e.g. 263786831091" autocomplete="off" inputmode="numeric"/>
+    <p class="hint">🇿🇼 263786831091 · 🇿🇦 27821234567 · 🇺🇸 16505551234 · 🇬🇧 447911123456</p>
+    <button class="btn" id="qrBtn" onclick="startQR()">📷 Get QR Code</button>
+    <div id="qr-area" style="margin-top:20px"></div>
   </div>
 
   <a href="/" class="back">← Back to home</a>
@@ -362,27 +387,54 @@ let qrPollTimer = null;
 function switchTab(tab) {
   document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', (tab==='code'&&i===0)||(tab==='qr'&&i===1)));
   document.querySelectorAll('.tab-panel').forEach((p,i) => p.classList.toggle('active', (tab==='code'&&i===0)||(tab==='qr'&&i===1)));
-  if (tab === 'qr') loadQR();
+  // Reset QR area when switching away
+  if (tab !== 'qr') { clearTimeout(qrRefreshInterval); }
 }
 
-// ── QR code loader ────────────────────────────────────────────────────────────
+// ── QR: kick off session + load QR ────────────────────────────────────────────
 let qrRefreshInterval = null;
+let qrCurrentPhone    = null;
+
+async function startQR() {
+  const phone = document.getElementById('qr-phone').value.replace(/\\D/g,'');
+  if (!phone || phone.length < 7) {
+    document.getElementById('qr-area').innerHTML =
+      '<div class="error-box">⚠️ Enter a valid phone number with country code (no +).</div>';
+    return;
+  }
+  qrCurrentPhone = phone;
+  document.getElementById('qrBtn').disabled = true;
+  document.getElementById('qr-area').innerHTML =
+    '<div class="waiting"><span class="spinner"></span>Starting session for +' + phone + '…</div>';
+  clearTimeout(qrRefreshInterval);
+  await loadQR();
+}
 
 async function loadQR() {
   const area = document.getElementById('qr-area');
+  const phone = qrCurrentPhone;
+  if (!phone) return;
   try {
-    const d = await (await fetch('/api/qr')).json();
+    const d = await (await fetch('/api/qr?phone=' + encodeURIComponent(phone))).json();
 
     if (d.connected) {
+      clearTimeout(qrRefreshInterval);
+      document.getElementById('qrBtn').disabled = false;
       area.innerHTML = successHTML(null);
+      return;
+    }
+
+    if (d.error) {
+      clearTimeout(qrRefreshInterval);
+      document.getElementById('qrBtn').disabled = false;
+      area.innerHTML = '<div class="error-box">⚠️ ' + d.error + '</div>';
       return;
     }
 
     if (!d.qr) {
       area.innerHTML = \`<div class="waiting"><span class="spinner"></span>Waiting for QR from WhatsApp server…</div>
         <div style="text-align:center;margin-top:12px"><button class="refresh-btn" onclick="loadQR()">🔄 Refresh</button></div>
-        <p style="text-align:center;color:#555;font-size:.76rem;margin-top:8px">QR appears when the bot first starts. Try refreshing in a few seconds.</p>\`;
-      // auto retry every 3s
+        <p style="text-align:center;color:#555;font-size:.76rem;margin-top:8px">QR codes rotate every ~20 s. Refreshing automatically…</p>\`;
       clearTimeout(qrRefreshInterval);
       qrRefreshInterval = setTimeout(loadQR, 3000);
       return;
@@ -393,7 +445,7 @@ async function loadQR() {
 <div class="box">
   <div class="box-title">Scan this QR code in WhatsApp</div>
   <ol class="steps">
-    <li>Open WhatsApp on your phone</li>
+    <li>Open WhatsApp on <strong>+\${phone}</strong></li>
     <li>Go to <strong>Settings → Linked Devices → Link a Device</strong></li>
     <li>Point your camera at the QR code below</li>
   </ol>
@@ -404,13 +456,15 @@ async function loadQR() {
   <div class="qr-expire">QR codes expire every ~20 seconds. <button class="refresh-btn" onclick="loadQR()" style="margin:0 0 0 8px">🔄 Refresh QR</button></div>
 </div>\`;
 
-    // QR auto-refresh every 18s and poll for connection
+    // Auto-refresh QR every 18 s and poll for connection
     clearTimeout(qrRefreshInterval);
     qrRefreshInterval = setTimeout(loadQR, 18000);
-    startConnectedPoll('qr-area');
+    startConnectedPoll('qr-area', phone);
 
   } catch(e) {
     area.innerHTML = '<div class="error-box">⚠️ Failed to load QR: ' + e.message + '</div>';
+    clearTimeout(qrRefreshInterval);
+    document.getElementById('qrBtn').disabled = false;
   }
 }
 
