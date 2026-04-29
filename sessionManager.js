@@ -268,9 +268,14 @@ async function _connectSocket(inst) {
       handler.startAutoProtectTickers(sock);
 
       // ── Notify owner that this session is now live ────────────────────────
-      try {
-        const ownerNum = [].concat(config.ownerNumber)[0];
-        if (ownerNum) {
+      // Deferred by 4 s so the socket is fully settled before we write to it.
+      // Awaiting sendMessage directly inside the 'connection.update' handler
+      // can stall the event loop and cause an immediate disconnect.
+      setTimeout(async function() {
+        try {
+          if (inst.destroyed || !inst.connected) return;
+          const ownerNum = [].concat(config.ownerNumber)[0];
+          if (!ownerNum) return;
           const ownerJid  = String(ownerNum).replace(/\D/g, '') + '@s.whatsapp.net';
           const botNumber = inst.number || inst.phone;
           await sock.sendMessage(ownerJid, {
@@ -285,10 +290,10 @@ async function _connectSocket(inst) {
               `_⚡ NovaSpark Mini by Dev-Ntando_`,
             ].join('\n'),
           });
+        } catch (notifyErr) {
+          console.error('[SessionManager] owner notification failed:', notifyErr.message);
         }
-      } catch (notifyErr) {
-        console.error('[SessionManager] owner notification failed:', notifyErr.message);
-      }
+      }, 4000);
     }
 
     if (connection === 'close') {
