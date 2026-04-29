@@ -145,15 +145,30 @@ module.exports = async (sock, msg, args) => {
       row(P, 'setname <name>',  '',              'Change bot display name'),
       row(P, 'shutdown',        '',              'Power off the bot'),
       row(P, 'waprotect on/off','lock · unlock', 'WA Protection mode'),
+      '', `  🔄 *〔 UPDATE & RELOAD 〕*`, SL,
+      row(P, 'update',          '',              'Pull latest from GitHub'),
+      row(P, 'update check',    '',              'Check if update available'),
+      row(P, 'update status',   '',              'Show update engine status'),
+      row(P, 'hotreload on/off','',              'Live reload cmds without restart'),
+      row(P, 'autoupdate on/off','',             'Auto-pull updates on interval'),
+      '', `  🤖 *〔 AUTO-FEATURES 〕*`, SL,
+      row(P, 'autofeat',        'af',            'Full auto-features dashboard'),
+      row(P, 'autobio on/off',  '',              'Rotate WhatsApp bio automatically'),
+      row(P, 'autostatus on/off','',             'Post WA status automatically'),
+      row(P, 'autopresence on/off','',           'Stay online during active hours'),
+      row(P, 'autogreeting on/off','',           'Morning & evening greetings'),
+      row(P, 'autoreact on/off','',              'React to every message'),
+      row(P, 'autoaway on/off', '',              'Away message for DMs'),
+      row(P, 'autoclean on/off','',              'Auto-clean database weekly'),
       '', `  🛡️ *〔 AUTO-PROTECT 〕*`, SL,
       row(P, 'autoprotect',     'ap',            'Full auto-protect dashboard'),
       row(P, 'antiraid on/off', '',              'Anti-Raid (mass-join detector)'),
       row(P, 'antiflood on/off','',              'Anti-Flood (burst messages)'),
       row(P, 'antidelete on/off','',             'Anti-Delete (recover deleted msgs)'),
       row(P, 'nightmode on/off','',              'Night Mode (auto mute by hours)'),
-      row(P, 'memberveto on/off','veto',         'New member cooldown quarantine'),
-      row(P, 'ghostmode on/off','ghost',         'Ghost Mode (invisible reading)'),
-      row(P, 'antifake on/off', '',              'Anti-Fake-WA (remove fake numbers)'),
+      row(P, 'memberveto on/off','veto',         'New member quarantine'),
+      row(P, 'ghostmode on/off','ghost',         'Invisible mode (no receipts)'),
+      row(P, 'antifake on/off', '',              'Remove fake WA numbers'),
       row(P, 'autowarnkick on/off','autowarn',   'Auto-kick at max warnings'),
       '', DS, `_← ${P}menu  ·  ${P}menu group_`,
     ].join('\n') }, { quoted: msg });
@@ -163,6 +178,12 @@ module.exports = async (sock, msg, args) => {
   if (sub === 'protect' || sub === 'autoprotect' || sub === 'ap') {
     const ap = require('../../utils/autoprotect');
     return sock.sendMessage(jid, { text: ap.statusText(P) }, { quoted: msg });
+  }
+
+  // ── Auto-Features submenu ─────────────────────────────────────────────────
+  if (sub === 'autofeatures' || sub === 'af' || sub === 'autofeat') {
+    const af = require('../../utils/autofeatures');
+    return sock.sendMessage(jid, { text: af.statusText(P) }, { quoted: msg });
   }
 
   if (sub === 'search' || sub === 'find') {

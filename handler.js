@@ -11,6 +11,7 @@ const antiwordMod    = require('./commands/group/antiword');
 const waProtect      = require('./utils/waprotect');
 const antiban        = require('./utils/antiban');
 const autoProtect    = require('./utils/autoprotect');
+const autoFeatures   = require('./utils/autofeatures');
 const { detectLink, extractUrl } = require('./utils/autoDownload');
 
 // ── Message cache for Anti-Delete (last 200 msgs per group) ───────────────────
@@ -122,6 +123,26 @@ const COMMANDS = {
   botowner:    () => require('./commands/owner/botowner'),
   shutdown:    () => require('./commands/owner/shutdown'),
   setname:     () => require('./commands/owner/setname'),
+
+  // ── Auto-Update & Hot-Reload (owner-only) ────────────────────────────────────
+  update:         () => require('./commands/owner/update'),
+  hotreload:      () => require('./commands/owner/update'),
+  autoupdate:     () => require('./commands/owner/update'),
+  restart:        () => require('./commands/owner/shutdown'),   // alias, shutdown handles restart too
+
+  // ── Auto-Features (owner-only) ────────────────────────────────────────────────
+  autofeat:       () => require('./commands/owner/autofeat'),
+  autofeatures:   () => require('./commands/owner/autofeat'),
+  af:             () => require('./commands/owner/autofeat'),
+  autobio:        () => require('./commands/owner/autofeat'),
+  autostatus:     () => require('./commands/owner/autofeat'),
+  autopresence:   () => require('./commands/owner/autofeat'),
+  autogreeting:   () => require('./commands/owner/autofeat'),
+  autoreact:      () => require('./commands/owner/autofeat'),
+  autoreactall:   () => require('./commands/owner/autofeat'),
+  autoaway:       () => require('./commands/owner/autofeat'),
+  autoclean:      () => require('./commands/owner/autofeat'),
+  autocleandb:    () => require('./commands/owner/autofeat'),
 
   // ── Auto-Protect (owner-only) ─────────────────────────────────────────────────
   autoprotect:    () => require('./commands/owner/autoprotect'),
@@ -325,6 +346,10 @@ async function handler(sock, msg) {
     if (vetoed) return;
   }
 
+  // ── Auto-Features: React All + Away message ───────────────────────────────
+  await autoFeatures.handleAutoReactAll(sock, msg).catch(() => {});
+  await autoFeatures.handleAutoAway(sock, msg).catch(() => {});
+
   // ── Keyword auto-replies & Auto-Download (non-command messages) ──────────────
   if (!body.startsWith(prefix)) {
     const lower = body.toLowerCase();
@@ -388,6 +413,8 @@ async function handler(sock, msg) {
   try {
     const mod = loader();
     await mod(sock, msg, args, { isOwner: isOwner(msg), isAdmin: isAdmin.bind(null, sock, jid), isBotAdmin: isBotAdmin.bind(null, sock, jid), cmd, sendHuman: antiban.sendHuman.bind(antiban) });
+    // Mark JID as responded (used by auto-away to reset timer)
+    autoFeatures.markResponded(jid);
   } catch (e) {
     console.error(`[Handler] Error in .${cmd}:`, e.message);
     await antiban.sendHuman(sock, jid, {
@@ -440,6 +467,18 @@ async function deletedMessageHandler(sock, deletedKey) {
 }
 
 module.exports = handler;
-module.exports.groupEventHandler   = groupEventHandler;
+module.exports.groupEventHandler     = groupEventHandler;
 module.exports.deletedMessageHandler = deletedMessageHandler;
-module.exports.startAutoProtectTickers = (sock) => autoProtect.startNightModeTicker(sock);
+module.exports.startAutoProtectTickers = (sock) => {
+  // Auto-Protect night mode ticker
+  autoProtect.startNightModeTicker(sock);
+
+  // Auto-Features tickers (bio rotation, status posting, presence, greetings, etc.)
+  const ownerNum = [].concat(config.ownerNumber)[0];
+  const ownerJid = ownerNum ? String(ownerNum).replace(/\D/g, '') + '@s.whatsapp.net' : null;
+  autoFeatures.startAll(sock, ownerJid);
+
+  // Auto-Update & Hot-Reload engine
+  const updater = require('./utils/autoupdate');
+  updater.init(sock, ownerJid);
+};
