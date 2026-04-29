@@ -152,27 +152,62 @@ app.get('/api/pair/connected', (req, res) => {
   res.json({ connected: !!connected, number: connected ? connected.number : null });
 });
 
-// ── GET /api/qr?phone=<digits> — per-phone QR as base64 PNG data URL ──────────
+// ── POST /api/qr/start — start a new QR session, returns a token ─────────────
+// No phone number needed. The token is used to poll /api/qr/poll?token=...
+app.post('/api/qr/start', async (req, res) => {
+  const sm = require('./sessionManager');
+  const { token } = sm.startQRSession();
+  res.json({ token });
+});
+
+// ── GET /api/qr/poll?token=<token> — returns QR image or connected status ────
+app.get('/api/qr/poll', async (req, res) => {
+  const sm    = require('./sessionManager');
+  const token = String(req.query.token || '').trim();
+  if (!token) return res.status(400).json({ error: 'Missing token' });
+
+  const inst = sm.getQRSession(token);
+  if (!inst)  return res.status(404).json({ error: 'Session not found. Please start a new QR session.' });
+
+  if (inst.connected) return res.json({ connected: true, number: inst.number });
+
+  // Wait up to 55 s for the QR to appear
+  if (!inst.qr) {
+    const deadline = Date.now() + 55000;
+    await new Promise(resolve => {
+      const tick = setInterval(() => {
+        if (inst.qr || inst.connected || Date.now() > deadline) { clearInterval(tick); resolve(); }
+      }, 400);
+    });
+  }
+
+  if (inst.connected) return res.json({ connected: true, number: inst.number });
+  if (!inst.qr)       return res.json({ qr: null, connected: false, waiting: true });
+
+  // Discard stale QRs (>18 s) — WA expires them at ~20 s
+  const qrAge = inst.qrAt ? Date.now() - inst.qrAt : 0;
+  if (qrAge > 18000) return res.json({ qr: null, connected: false, waiting: true });
+
+  try {
+    const QRCode  = require('qrcode');
+    const dataUrl = await QRCode.toDataURL(inst.qr, { width: 300, margin: 2 });
+    res.json({ qr: dataUrl, connected: false, expiresIn: Math.max(0, 20000 - qrAge) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Legacy GET /api/qr?phone= — kept for backward compat ─────────────────────
 app.get('/api/qr', async (req, res) => {
   const sm    = require('./sessionManager');
   const phone = String(req.query.phone || '').replace(/\D/g, '');
-
   if (!phone || phone.length < 7)
-    return res.status(400).json({ error: 'Phone number required. Include country code, no +.' });
+    return res.status(400).json({ error: 'Phone number required.' });
 
   let inst = sm.getBot(phone);
-
-  // If already fully connected, nothing to scan
   if (inst && inst.connected) return res.json({ connected: true, qr: null });
+  if (!inst || inst.destroyed) inst = await sm.startBotForPhone(phone);
 
-  // Auto-start a session if one doesn't exist yet
-  if (!inst || inst.destroyed) {
-    inst = await sm.startBotForPhone(phone);
-  }
-
-  // Wait up to 55 s for socket to initialise and QR to appear.
-  // Baileys connectTimeoutMs is 60 s — on Render/Railway free tier the WA
-  // WebSocket handshake can take 15-30 s.
   if (!inst.qr && !inst.connected) {
     const deadline = Date.now() + 55000;
     await new Promise(resolve => {
@@ -183,22 +218,15 @@ app.get('/api/qr', async (req, res) => {
   }
 
   if (inst.connected) return res.json({ connected: true, qr: null });
+  if (!inst.qr)       return res.json({ qr: null, connected: false, waiting: true, retryAfter: 5 });
 
-  // If still no QR, tell the client to keep polling
-  if (!inst.qr) return res.json({ qr: null, connected: false, waiting: true, retryAfter: 5 });
-
-  // Discard QRs that are older than 18 s — WhatsApp expires them at ~20 s.
-  // Tell the client to keep polling; Baileys will fire a fresh QR via connection.update.
-  const qrAge = inst.qrAt ? (Date.now() - inst.qrAt) : 0;
-  if (qrAge > 18000) {
-    return res.json({ qr: null, connected: false, waiting: true, retryAfter: 3 });
-  }
+  const qrAge = inst.qrAt ? Date.now() - inst.qrAt : 0;
+  if (qrAge > 18000) return res.json({ qr: null, connected: false, waiting: true, retryAfter: 3 });
 
   try {
     const QRCode  = require('qrcode');
-    const dataUrl = await QRCode.toDataURL(inst.qr, { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } });
-    // Include qrAt so the frontend can auto-refresh before the code expires
-    res.json({ qr: dataUrl, connected: false, qrAt: inst.qrAt, qrExpiresIn: Math.max(0, 20000 - qrAge) });
+    const dataUrl = await QRCode.toDataURL(inst.qr, { width: 300, margin: 2 });
+    res.json({ qr: dataUrl, connected: false });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -319,274 +347,220 @@ function pairingHTML() {
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>⚡ Pair — NovaSpark Mini</title>
+  <title>Pair WhatsApp — ${config.botName}</title>
   <style>
-    *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d0d0d;color:#e0e0e0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-    .card{background:#161616;border:1px solid #2a2a2a;border-radius:16px;padding:36px;max-width:580px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.5)}
-    h1{font-size:1.6rem;background:linear-gradient(135deg,#f0c040,#f08020);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:6px}
-    .sub{color:#666;font-size:.87rem;margin-bottom:22px}
-    /* Tabs */
-    .tabs{display:flex;gap:0;margin-bottom:24px;border:1px solid #2a2a2a;border-radius:8px;overflow:hidden}
-    .tab{flex:1;padding:11px;text-align:center;cursor:pointer;font-size:.88rem;font-weight:600;background:#111;color:#666;border:none;transition:all .2s}
-    .tab.active{background:linear-gradient(135deg,#f0c040,#f08020);color:#000}
-    .tab-panel{display:none}.tab-panel.active{display:block}
-    /* Inputs */
-    label{display:block;margin-bottom:6px;font-size:.87rem;color:#aaa}
-    input{width:100%;padding:13px 14px;background:#111;border:1px solid #2a2a2a;border-radius:8px;color:#fff;font-size:1rem;outline:none;transition:border-color .2s}
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:#0d0d0d;color:#e0e0e0;font-family:'Segoe UI',sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+    .card{background:#111;border:1px solid #1e1e1e;border-radius:16px;padding:28px 24px;width:100%;max-width:440px}
+    h1{font-size:1.3rem;color:#f0c040;margin-bottom:4px;text-align:center}
+    .sub{color:#555;font-size:.82rem;text-align:center;margin-bottom:20px}
+    .tabs{display:flex;gap:8px;margin-bottom:20px}
+    .tab{flex:1;padding:10px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:8px;color:#888;cursor:pointer;font-size:.88rem;transition:all .2s}
+    .tab.active{background:#f0c04015;border-color:#f0c040;color:#f0c040;font-weight:600}
+    .panel{display:none}.panel.active{display:block}
+    label{display:block;color:#888;font-size:.8rem;margin-bottom:6px}
+    input{width:100%;padding:11px 14px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:8px;color:#e0e0e0;font-size:.95rem;outline:none;margin-bottom:10px}
     input:focus{border-color:#f0c040}
-    .hint{font-size:.76rem;color:#555;margin-top:4px;margin-bottom:18px}
-    /* Buttons */
-    .btn{width:100%;padding:13px;background:linear-gradient(135deg,#f0c040,#f08020);color:#000;font-weight:700;border:none;border-radius:8px;font-size:1rem;cursor:pointer;transition:opacity .2s;margin-top:4px}
-    .btn:hover{opacity:.84}.btn:disabled{opacity:.45;cursor:not-allowed}
-    /* Result/QR boxes */
-    #result,#qr-area{margin-top:20px}
-    .box{background:#111;border:1px solid #2a2a2a;border-radius:10px;padding:18px;margin-bottom:14px}
-    .box-title{font-weight:700;color:#f0c040;margin-bottom:8px;font-size:.92rem}
-    .code{font-family:monospace;font-size:2.2rem;letter-spacing:.35em;text-align:center;color:#fff;background:#1a1a1a;border:2px solid #f0c040;border-radius:8px;padding:14px 10px;margin:10px 0;user-select:all;cursor:pointer;transition:border-color .2s}
-    .code:hover{border-color:#f08020}
-    .code-hint{text-align:center;color:#666;font-size:.76rem;margin-bottom:2px}
-    .steps{list-style:none;counter-reset:s;padding:0}
-    .steps li{counter-increment:s;padding:7px 0 7px 34px;position:relative;color:#bbb;font-size:.86rem;border-bottom:1px solid #1e1e1e}
-    .steps li:last-child{border-bottom:none}
-    .steps li::before{content:counter(s);position:absolute;left:0;top:7px;width:22px;height:22px;background:#f0c04015;border:1px solid #f0c040;border-radius:50%;text-align:center;line-height:20px;font-size:.74rem;color:#f0c040;font-weight:700}
-    /* QR */
-    .qr-wrap{text-align:center;padding:16px 0}
-    .qr-wrap img{width:240px;height:240px;border-radius:12px;border:3px solid #f0c040;background:#fff;padding:6px}
-    .qr-status{text-align:center;color:#888;font-size:.83rem;margin-top:10px}
-    .qr-expire{text-align:center;color:#555;font-size:.76rem;margin-top:4px}
-    /* Success/Error */
-    .success{background:#0a1f0a;border:1px solid #2a4a2a;border-radius:10px;padding:20px;text-align:center}
-    .success-icon{font-size:2.5rem;margin-bottom:8px}
-    .success h2{color:#4caf50;margin-bottom:6px}
-    .success p{color:#888;font-size:.88rem}
-    .error-box{background:#1a0606;border:1px solid #4a1a1a;border-radius:8px;padding:13px;color:#ff7070;font-size:.86rem;margin-top:14px}
-    /* Spinner */
-    .spinner{display:inline-block;width:18px;height:18px;border:2px solid #333;border-top-color:#f0c040;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:8px}
-    .waiting{display:flex;align-items:center;gap:10px;color:#888;font-size:.88rem;padding:14px 0}
+    .hint{color:#444;font-size:.74rem;margin-bottom:14px}
+    .btn{width:100%;padding:12px;background:#f0c040;color:#000;border:none;border-radius:8px;font-size:.95rem;font-weight:700;cursor:pointer;transition:opacity .2s}
+    .btn:disabled{opacity:.4;cursor:not-allowed}
+    .box{background:#161616;border:1px solid #2a2a2a;border-radius:10px;padding:18px;margin-top:16px}
+    .box-title{font-weight:600;color:#f0c040;margin-bottom:12px;font-size:.95rem}
+    .steps{padding-left:18px;color:#aaa;font-size:.84rem;line-height:1.9}
+    .code{font-size:2rem;font-weight:700;letter-spacing:6px;color:#f0c040;text-align:center;padding:16px;background:#0d0d0d;border-radius:8px;border:2px dashed #f0c040;cursor:pointer;margin:14px 0 4px;user-select:all}
+    .qr-wrap{text-align:center;padding:12px 0}
+    .qr-wrap img{width:230px;height:230px;border-radius:10px;border:3px solid #f0c040;background:#fff;padding:5px}
+    .qr-note{color:#555;font-size:.76rem;text-align:center;margin-top:8px}
+    .spinner{display:inline-block;width:16px;height:16px;border:2px solid #333;border-top-color:#f0c040;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:8px}
     @keyframes spin{to{transform:rotate(360deg)}}
-    a.back{display:inline-block;margin-top:18px;color:#666;text-decoration:none;font-size:.83rem}
+    .waiting{color:#888;font-size:.86rem;padding:12px 0;display:flex;align-items:center}
+    .success{background:#0a1a0a;border:1px solid #2a4a2a;border-radius:10px;padding:20px;text-align:center;margin-top:16px}
+    .success h2{color:#4caf50;margin-bottom:6px}
+    .success p{color:#888;font-size:.86rem;margin-top:6px}
+    .err{background:#1a0606;border:1px solid #4a1a1a;border-radius:8px;padding:12px;color:#ff7070;font-size:.84rem;margin-top:12px}
+    a.back{display:block;text-align:center;margin-top:18px;color:#555;font-size:.8rem;text-decoration:none}
     a.back:hover{color:#f0c040}
-    .refresh-btn{background:none;border:1px solid #2a2a2a;color:#888;padding:7px 16px;border-radius:6px;cursor:pointer;font-size:.82rem;margin-top:10px;transition:all .2s}
-    .refresh-btn:hover{border-color:#f0c040;color:#f0c040}
   </style>
 </head>
 <body>
 <div class="card">
-  <h1>🔗 Pair Your WhatsApp</h1>
-  <p class="sub">Choose a method to link your phone to the bot.</p>
+  <h1>⚡ ${config.botName}</h1>
+  <p class="sub">Link your WhatsApp number to the bot</p>
 
   <div class="tabs">
-    <button class="tab active" onclick="switchTab('code')">📱 Pairing Code</button>
-    <button class="tab" onclick="switchTab('qr')">📷 QR Code</button>
+    <button class="tab active" id="tab-pair-btn" onclick="showPanel('pair')">📱 Pairing Code</button>
+    <button class="tab"        id="tab-qr-btn"   onclick="showPanel('qr')">📷 QR Code</button>
   </div>
 
-  <!-- ── Pairing Code Tab ─────────────────────────────────────────────────── -->
-  <div class="tab-panel active" id="tab-code">
-    <label for="phone">Phone number <span style="color:#555">(with country code, no +)</span></label>
-    <input id="phone" type="tel" placeholder="e.g. 263786831091" autocomplete="off" inputmode="numeric"/>
-    <p class="hint">🇿🇼 263786831091 · 🇿🇦 27821234567 · 🇺🇸 16505551234 · 🇬🇧 447911123456</p>
-    <button class="btn" id="pairBtn" onclick="startPairing()">⚡ Get Pairing Code</button>
-    <div id="result"></div>
-    <div style="margin-top:18px;padding-top:14px;border-top:1px solid #1e1e1e">
-      <p style="color:#444;font-size:.76rem">⚠️ Already paired this number? It will reconnect automatically. Each number runs as its own independent bot on this server.</p>
-    </div>
+  <!-- ── Pairing Code Panel ───────────────────────────────────────────────── -->
+  <div class="panel active" id="panel-pair">
+    <label>Your phone number (with country code, no +)</label>
+    <input id="pair-phone" type="tel" placeholder="e.g. 263786831091" inputmode="numeric"/>
+    <p class="hint">🇿🇼 263… · 🇿🇦 27… · 🇺🇸 1… · 🇬🇧 44…</p>
+    <button class="btn" id="pair-btn" onclick="doPair()">⚡ Get Pairing Code</button>
+    <div id="pair-result"></div>
   </div>
 
-  <!-- ── QR Code Tab ─────────────────────────────────────────────────────── -->
-  <div class="tab-panel" id="tab-qr">
-    <label for="qr-phone">Phone number <span style="color:#555">(with country code, no +)</span></label>
-    <input id="qr-phone" type="tel" placeholder="e.g. 263786831091" autocomplete="off" inputmode="numeric"/>
-    <p class="hint">🇿🇼 263786831091 · 🇿🇦 27821234567 · 🇺🇸 16505551234 · 🇬🇧 447911123456</p>
-    <button class="btn" id="qrBtn" onclick="startQR()">📷 Get QR Code</button>
-    <div id="qr-area" style="margin-top:20px"></div>
+  <!-- ── QR Code Panel ────────────────────────────────────────────────────── -->
+  <div class="panel" id="panel-qr">
+    <p style="color:#888;font-size:.86rem;margin-bottom:14px">
+      No phone number needed — just click the button, then scan the QR in WhatsApp.<br>
+      <span style="color:#444;font-size:.76rem">WhatsApp → Settings → Linked Devices → Link a Device</span>
+    </p>
+    <button class="btn" id="qr-btn" onclick="doQR()">📷 Show QR Code</button>
+    <div id="qr-result"></div>
   </div>
 
   <a href="/" class="back">← Back to home</a>
 </div>
 
 <script>
-let pollTimer   = null;
-let qrPollTimer = null;
-
 // ── Tab switching ─────────────────────────────────────────────────────────────
-function switchTab(tab) {
-  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', (tab==='code'&&i===0)||(tab==='qr'&&i===1)));
-  document.querySelectorAll('.tab-panel').forEach((p,i) => p.classList.toggle('active', (tab==='code'&&i===0)||(tab==='qr'&&i===1)));
-  // Reset QR area when switching away
-  if (tab !== 'qr') { clearTimeout(qrRefreshInterval); }
+function showPanel(name) {
+  ['pair','qr'].forEach(n => {
+    document.getElementById('panel-' + n).classList.toggle('active', n === name);
+    document.getElementById('tab-' + n + '-btn').classList.toggle('active', n === name);
+  });
+  if (name !== 'qr') { clearTimeout(_qrTimer); _qrToken = null; }
 }
 
-// ── QR: kick off session + load QR ────────────────────────────────────────────
-let qrRefreshInterval = null;
-let qrCurrentPhone    = null;
-
-async function startQR() {
-  const phone = document.getElementById('qr-phone').value.replace(/\\D/g,'');
-  if (!phone || phone.length < 7) {
-    document.getElementById('qr-area').innerHTML =
-      '<div class="error-box">⚠️ Enter a valid phone number with country code (no +).</div>';
-    return;
-  }
-  qrCurrentPhone = phone;
-  document.getElementById('qrBtn').disabled = true;
-  document.getElementById('qr-area').innerHTML =
-    '<div class="waiting"><span class="spinner"></span>Starting session for +' + phone + '…</div>';
-  clearTimeout(qrRefreshInterval);
-  await loadQR();
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function html(id, content) { const el = document.getElementById(id); if (el) el.innerHTML = content; }
+function err(id, msg)  { html(id, '<div class="err">⚠️ ' + msg + '</div>'); }
+function wait(id, msg) { html(id, '<div class="waiting"><span class="spinner"></span>' + msg + '</div>'); }
+function success(id, number) {
+  html(id, '<div class="success"><div style="font-size:2rem">✅</div><h2>Bot is Online!</h2>' +
+    (number ? '<p>Connected as <strong>+' + number + '</strong></p>' : '') +
+    '<p style="margin-top:10px">Your bot is now running. You can close this page.</p></div>');
 }
 
-async function loadQR() {
-  const area = document.getElementById('qr-area');
-  const phone = qrCurrentPhone;
-  if (!phone) return;
-  try {
-    const d = await (await fetch('/api/qr?phone=' + encodeURIComponent(phone))).json();
+// ── PAIRING CODE ──────────────────────────────────────────────────────────────
+let _pairPoll = null;
 
-    if (d.connected) {
-      clearTimeout(qrRefreshInterval);
-      document.getElementById('qrBtn').disabled = false;
-      area.innerHTML = successHTML(null);
-      return;
-    }
+async function doPair() {
+  const phone = document.getElementById('pair-phone').value.replace(/\D/g,'');
+  if (!phone || phone.length < 7) { err('pair-result','Enter a valid phone number with country code (no +).'); return; }
 
-    if (d.error) {
-      clearTimeout(qrRefreshInterval);
-      document.getElementById('qrBtn').disabled = false;
-      area.innerHTML = '<div class="error-box">⚠️ ' + d.error + '</div>';
-      return;
-    }
-
-    if (!d.qr) {
-      const retryMs = (d.retryAfter || 5) * 1000;
-      area.innerHTML = \`<div class="waiting"><span class="spinner"></span>Connecting to WhatsApp servers… this can take up to 30 s on first run.</div>
-        <div style="text-align:center;margin-top:12px"><button class="refresh-btn" onclick="loadQR()">🔄 Refresh now</button></div>
-        <p style="text-align:center;color:#555;font-size:.76rem;margin-top:8px">Retrying automatically in \${d.retryAfter || 5} s…</p>\`;
-      clearTimeout(qrRefreshInterval);
-      qrRefreshInterval = setTimeout(loadQR, retryMs);
-      return;
-    }
-
-    clearTimeout(qrRefreshInterval);
-    area.innerHTML = \`
-<div class="box">
-  <div class="box-title">Scan this QR code in WhatsApp</div>
-  <ol class="steps">
-    <li>Open WhatsApp on <strong>+\${phone}</strong></li>
-    <li>Go to <strong>Settings → Linked Devices → Link a Device</strong></li>
-    <li>Point your camera at the QR code below</li>
-  </ol>
-  <div class="qr-wrap">
-    <img src="\${d.qr}" alt="QR Code" id="qrImg"/>
-  </div>
-  <div class="qr-status">⏳ Waiting for scan…</div>
-  <div class="qr-expire">QR codes expire every ~20 seconds. <button class="refresh-btn" onclick="loadQR()" style="margin:0 0 0 8px">🔄 Refresh QR</button></div>
-</div>\`;
-
-    // Auto-refresh QR every 18 s and poll for connection
-    clearTimeout(qrRefreshInterval);
-    qrRefreshInterval = setTimeout(loadQR, 18000);
-    startConnectedPoll('qr-area', phone);
-
-  } catch(e) {
-    area.innerHTML = '<div class="error-box">⚠️ Failed to load QR: ' + e.message + '</div>';
-    clearTimeout(qrRefreshInterval);
-    document.getElementById('qrBtn').disabled = false;
-  }
-}
-
-// ── Pairing code flow ─────────────────────────────────────────────────────────
-async function startPairing() {
-  const phone = document.getElementById('phone').value.replace(/\\D/g,'');
-  const res   = document.getElementById('result');
-  const btn   = document.getElementById('pairBtn');
-
-  if (!phone || phone.length < 7) {
-    res.innerHTML = '<div class="error-box">⚠️ Enter a valid number with country code (no + or spaces).</div>';
-    return;
-  }
-
-  btn.disabled = true;
-  res.innerHTML = '<div class="waiting"><span class="spinner"></span>Requesting code from WhatsApp… (up to 25 s)</div>';
+  document.getElementById('pair-btn').disabled = true;
+  wait('pair-result', 'Requesting code… this can take up to 60 s on first pair.');
 
   try {
-    const r    = await fetch('/api/pair', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ phone }),
-    });
+    const r    = await fetch('/api/pair', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ phone }) });
     const data = await r.json();
 
     if (!r.ok) {
-      res.innerHTML = '<div class="error-box">⚠️ ' + (data.error || 'Unknown error.') + '</div>';
-      btn.disabled = false;
+      document.getElementById('pair-btn').disabled = false;
+      err('pair-result', data.error || 'Unknown error.');
       return;
     }
 
-    const code = data.code;
-    res.innerHTML = \`
-<div class="box">
-  <div class="box-title">Enter this code in WhatsApp</div>
-  <ol class="steps">
-    <li>Open WhatsApp on your phone</li>
-    <li>Go to <strong>Settings → Linked Devices → Link a Device</strong></li>
-    <li>Tap <strong>"Link with phone number instead"</strong></li>
-    <li>Enter the code below (tap to copy):</li>
-  </ol>
-  <p class="code-hint">↓ Tap to copy</p>
-  <div class="code" onclick="copyCode(this)" title="Tap to copy">\${code}</div>
-  <p style="color:#555;font-size:.76rem;text-align:center;margin-top:4px">⚠️ Code expires in ~60 seconds. Do not close this page.</p>
-</div>
-<div class="box" id="waitingBox">
-  <div class="waiting"><span class="spinner"></span>Waiting for WhatsApp to confirm pairing…</div>
-</div>\`;
+    html('pair-result', '<div class="box">' +
+      '<div class="box-title">Enter this code in WhatsApp</div>' +
+      '<ol class="steps"><li>Open WhatsApp on your phone</li>' +
+      '<li>Go to <strong>Settings → Linked Devices → Link a Device</strong></li>' +
+      '<li>Tap <strong>"Link with phone number instead"</strong></li>' +
+      '<li>Enter the code below (tap to copy):</li></ol>' +
+      '<div class="code" onclick="copyCode(this)" title="Tap to copy">' + data.code + '</div>' +
+      '<p style="color:#555;font-size:.75rem;text-align:center">⚠️ Expires in ~60 s</p></div>' +
+      '<div id="pair-wait"><div class="waiting"><span class="spinner"></span>Waiting for WhatsApp to confirm…</div></div>');
 
-    startConnectedPoll('waitingBox', phone);
-
-  } catch(e) {
-    res.innerHTML = '<div class="error-box">⚠️ Network error: ' + e.message + '</div>';
-    btn.disabled = false;
+    _pairPoll = setInterval(async () => {
+      try {
+        const d = await (await fetch('/api/pair/connected?phone=' + phone)).json();
+        if (d.connected) { clearInterval(_pairPoll); success('pair-result', d.number); }
+      } catch {}
+    }, 2500);
+  } catch (e) {
+    document.getElementById('pair-btn').disabled = false;
+    err('pair-result', 'Network error: ' + e.message);
   }
-}
-
-// ── Poll /api/pair/connected?phone= until bot is online ──────────────────────
-function startConnectedPoll(targetId, phone) {
-  if (pollTimer) clearInterval(pollTimer);
-  const url = '/api/pair/connected' + (phone ? '?phone=' + encodeURIComponent(phone) : '');
-  pollTimer = setInterval(async () => {
-    try {
-      const d = await (await fetch(url)).json();
-      if (d.connected) {
-        clearInterval(pollTimer);
-        clearTimeout(qrRefreshInterval);
-        const el = document.getElementById(targetId);
-        if (el) el.innerHTML = successHTML(d.number);
-      }
-    } catch {}
-  }, 2000);
-}
-
-function successHTML(number) {
-  return \`<div class="success">
-  <div class="success-icon">✅</div>
-  <h2>Bot is Online!</h2>
-  \${number ? '<p>Connected as <strong>+' + number + '</strong></p>' : ''}
-  <p style="margin-top:8px">Your bot is now running. You can close this page.</p>
-  <p style="margin-top:14px"><a href="/" style="color:#f0c040;text-decoration:none">← Back to home</a></p>
-</div>\`;
 }
 
 function copyCode(el) {
   navigator.clipboard.writeText(el.textContent.trim()).then(() => {
-    el.style.borderColor = '#4caf50';
-    el.title = 'Copied!';
-    setTimeout(() => el.style.borderColor = '#f0c040', 1200);
+    const orig = el.textContent;
+    el.textContent = 'COPIED!';
+    el.style.color = '#4caf50';
+    setTimeout(() => { el.textContent = orig; el.style.color = '#f0c040'; }, 1500);
   });
 }
 
-// Session reset is admin-only in multi-user mode — no function here
+// ── QR CODE ───────────────────────────────────────────────────────────────────
+let _qrToken = null;
+let _qrTimer = null;
+let _qrConnPoll = null;
 
-// In multi-user mode each phone is independent — no global pre-check needed
+async function doQR() {
+  document.getElementById('qr-btn').disabled = true;
+  wait('qr-result', 'Starting WhatsApp session…');
+
+  try {
+    const r = await fetch('/api/qr/start', { method: 'POST' });
+    const d = await r.json();
+    _qrToken = d.token;
+    pollQR();
+  } catch (e) {
+    document.getElementById('qr-btn').disabled = false;
+    err('qr-result', 'Failed to start session: ' + e.message);
+  }
+}
+
+async function pollQR() {
+  if (!_qrToken) return;
+  try {
+    const d = await (await fetch('/api/qr/poll?token=' + _qrToken)).json();
+
+    if (d.connected) {
+      clearTimeout(_qrTimer);
+      clearInterval(_qrConnPoll);
+      document.getElementById('qr-btn').disabled = false;
+      success('qr-result', d.number);
+      return;
+    }
+
+    if (d.qr) {
+      html('qr-result',
+        '<div class="box"><div class="box-title">Scan with WhatsApp</div>' +
+        '<ol class="steps"><li>Open WhatsApp on your phone</li>' +
+        '<li>Go to <strong>Settings → Linked Devices → Link a Device</strong></li>' +
+        '<li>Point camera at the QR code below</li></ol>' +
+        '<div class="qr-wrap"><img src="' + d.qr + '" alt="QR Code"/></div>' +
+        '<p class="qr-note">QR refreshes automatically every 18 s</p></div>' +
+        '<div id="qr-wait"><div class="waiting"><span class="spinner"></span>Waiting for scan…</div></div>');
+
+      // Auto-refresh QR before it expires
+      clearTimeout(_qrTimer);
+      const refreshIn = d.expiresIn ? Math.max(d.expiresIn - 2000, 3000) : 16000;
+      _qrTimer = setTimeout(pollQR, refreshIn);
+
+      // Also poll for connection confirmation
+      if (!_qrConnPoll) {
+        _qrConnPoll = setInterval(async () => {
+          try {
+            const c = await (await fetch('/api/qr/poll?token=' + _qrToken)).json();
+            if (c.connected) {
+              clearTimeout(_qrTimer);
+              clearInterval(_qrConnPoll);
+              _qrConnPoll = null;
+              document.getElementById('qr-btn').disabled = false;
+              success('qr-result', c.number);
+            }
+          } catch {}
+        }, 2500);
+      }
+      return;
+    }
+
+    // No QR yet — keep waiting
+    wait('qr-result', 'Connecting to WhatsApp… please wait.');
+    clearTimeout(_qrTimer);
+    _qrTimer = setTimeout(pollQR, 3000);
+
+  } catch (e) {
+    err('qr-result', 'Error: ' + e.message);
+    document.getElementById('qr-btn').disabled = false;
+  }
+}
 </script>
 </body>
 </html>`;

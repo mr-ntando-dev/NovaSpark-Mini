@@ -384,9 +384,48 @@ function getAdminSnapshot() {
   }));
 }
 
+// ── Start a temporary QR session (no phone number required) ──────────────────
+// Used by the /api/qr endpoint when no phone is provided.
+// The session is keyed by a random token so multiple users can scan at once.
+// Once the bot connects (creds.registered), the real phone number is stored
+// and the temp key is remapped to the real phone.
+const _qrSessions = new Map(); // token → inst
+
+function startQRSession() {
+  const token = 'qr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+  // Reuse a temp session dir
+  const sessionDir = _sessionDir(token);
+  if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true });
+
+  const inst = {
+    phone:       token,
+    sessionDir,
+    connected:   false,
+    socketReady: false,
+    number:      null,
+    socket:      null,
+    pairRequest: null,
+    qr:          null,
+    qrAt:        null,
+    startedAt:   Date.now(),
+    attempt:     0,
+    destroyed:   false,
+  };
+  _bots.set(token, inst);
+  _qrSessions.set(token, inst);
+  _connectSocket(inst);
+  return { token, inst };
+}
+
+function getQRSession(token) {
+  return _qrSessions.get(token) || null;
+}
+
 module.exports = {
   bootSavedSessions,
   startBotForPhone,
+  startQRSession,
+  getQRSession,
   destroySession,
   getBot,
   getAllBots,
