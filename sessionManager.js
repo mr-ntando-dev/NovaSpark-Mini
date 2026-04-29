@@ -36,6 +36,29 @@ const autoProtect = require('./utils/autoprotect');
 const SESSIONS_ROOT = path.resolve(process.env.SESSIONS_ROOT || './sessions');
 if (!fs.existsSync(SESSIONS_ROOT)) fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 
+// ── WA version cache — fetched once on first socket creation ─────────────────
+// DEFAULT_CONNECTION_CONFIG.version goes stale quickly; WA rejects old versions
+// with an immediate "Connection Failure". We fetch the latest from WA's CDN
+// on startup and cache it for all subsequent socket creations.
+let _cachedVersion    = null;
+let _versionFetchedAt = 0;
+const VERSION_TTL_MS  = 6 * 60 * 60 * 1000; // refresh every 6 hours
+
+async function _getVersion() {
+  if (_cachedVersion && (Date.now() - _versionFetchedAt) < VERSION_TTL_MS) return _cachedVersion;
+  try {
+    const { version } = await fetchLatestBaileysVersion();
+    _cachedVersion    = version;
+    _versionFetchedAt = Date.now();
+    _log('WA version:', version.join('.'));
+  } catch (e) {
+    // Network error — keep existing cache or fall back to bundled
+    if (!_cachedVersion) _cachedVersion = DEFAULT_CONNECTION_CONFIG.version;
+    _log('fetchLatestBaileysVersion failed, using cached/bundled:', e.message);
+  }
+  return _cachedVersion;
+}
+
 // ── In-memory registry: phone (string, digits only) → BotInstance ────────────
 // BotInstance shape:
 //  {
@@ -70,6 +93,10 @@ function maskPhone(phone) {
 
 // ── Boot all previously-saved sessions on startup ─────────────────────────────
 async function bootSavedSessions() {
+  // Pre-fetch WA version before booting any sessions so the first socket
+  // creation doesn't block waiting on the network call.
+  await _getVersion();
+
   if (!fs.existsSync(SESSIONS_ROOT)) return;
   const dirs = fs.readdirSync(SESSIONS_ROOT).filter(d => {
     const full = path.join(SESSIONS_ROOT, d);
@@ -124,10 +151,10 @@ async function _connectSocket(inst) {
 
   const { state, saveCreds } = await useMultiFileAuthState(inst.sessionDir);
 
-  // Use bundled version — avoids a slow outbound network call on every socket
-  // creation (fetchLatestBaileysVersion hits an external server and can stall
-  // for several seconds on Render free tier, causing the 30 s pairing timeout).
-  const version = DEFAULT_CONNECTION_CONFIG.version;
+  // Fetch latest WA version (cached after first call).
+  // DEFAULT_CONNECTION_CONFIG.version goes stale; WA rejects old versions
+  // immediately with "Connection Failure", breaking both QR and pairing.
+  const version = await _getVersion();
 
   const sock = makeWASocket({
     version,
