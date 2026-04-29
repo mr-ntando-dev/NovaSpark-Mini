@@ -98,6 +98,33 @@ const COMMANDS = {
   resetwarn:  () => require('./commands/group/warn'),
   clearwarn:  () => require('./commands/group/warn'),
 
+  // ── AI Upgrades ───────────────────────────────────────────────────────────────
+  imagine:     () => require('./commands/free/imagine'),
+  img:         () => require('./commands/free/imagine'),
+  generate:    () => require('./commands/free/imagine'),
+  art:         () => require('./commands/free/imagine'),
+  draw:        () => require('./commands/free/imagine'),
+
+  voice:       () => require('./commands/free/tts'),
+  tts:         () => require('./commands/free/tts'),
+  speak:       () => require('./commands/free/tts'),
+  say:         () => require('./commands/free/tts'),
+
+  caption:     () => require('./commands/free/caption'),
+  desc:        () => require('./commands/free/caption'),
+  describe:    () => require('./commands/free/caption'),
+  vision:      () => require('./commands/free/caption'),
+  ocr:         () => require('./commands/free/caption'),
+
+  summarize:   () => require('./commands/free/summarize'),
+  tldr:        () => require('./commands/free/summarize'),
+  sum:         () => require('./commands/free/summarize'),
+  summary:     () => require('./commands/free/summarize'),
+  shorten:     () => require('./commands/free/summarize'),
+
+  roast:       () => require('./commands/free/roast'),
+  burn:        () => require('./commands/free/roast'),
+
   // ── Tools: Sticker, Fancy Text, Password, Dice ────────────────────────────────
   sticker:     () => require('./commands/free/sticker'),
   s:           () => require('./commands/free/sticker'),

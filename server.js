@@ -247,95 +247,165 @@ function landingHTML() {
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>⚡ NovaSpark Mini — Multi-User Server</title>
+  <title>⚡ NovaSpark Mini</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"/>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d0d0d;color:#e0e0e0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
-    .card{background:#161616;border:1px solid #2a2a2a;border-radius:16px;padding:38px 36px;max-width:600px;width:100%;text-align:center;box-shadow:0 8px 40px rgba(0,0,0,.5)}
-    h1{font-size:2rem;background:linear-gradient(135deg,#f0c040,#f08020);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:6px}
-    .sub{color:#777;margin-bottom:24px;font-size:.92rem}
-    .badge{display:inline-flex;align-items:center;gap:6px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:20px;padding:6px 16px;font-size:.8rem;color:#888;margin-bottom:26px}
-    /* Server stats bar */
-    .stats-bar{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:26px}
-    .stat{background:#111;border:1px solid #222;border-radius:10px;padding:10px 18px;min-width:100px}
-    .stat-val{font-size:1.4rem;font-weight:700;color:#f0c040}
-    .stat-lbl{font-size:.73rem;color:#555;margin-top:2px}
-    /* Session list */
-    .sessions-box{background:#111;border:1px solid #1e1e1e;border-radius:10px;padding:14px;margin-bottom:22px;text-align:left;max-height:220px;overflow-y:auto}
-    .sessions-title{font-size:.8rem;color:#666;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #1e1e1e}
-    .session-row{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #141414}
+    :root{
+      --bg:#080810;--surface:#0f0f1a;--card:#13131f;--border:#1e1e30;
+      --gold:#f5c542;--amber:#f09030;--green:#22c55e;--red:#ef4444;
+      --text:#e8e8f0;--muted:#6b6b80;--subtle:#2a2a3a;
+    }
+    body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden}
+
+    /* ── Background glow ── */
+    body::before{content:'';position:fixed;top:-200px;left:50%;transform:translateX(-50%);width:700px;height:700px;background:radial-gradient(circle,rgba(245,197,66,.07) 0%,transparent 70%);pointer-events:none;z-index:0}
+
+    /* ── Hero ── */
+    .hero{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 24px 40px;text-align:center}
+    .logo-ring{width:80px;height:80px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--amber));display:flex;align-items:center;justify-content:center;font-size:2rem;margin-bottom:24px;box-shadow:0 0 40px rgba(245,197,66,.25),0 0 80px rgba(245,197,66,.1)}
+    .hero h1{font-size:clamp(2rem,5vw,3rem);font-weight:800;background:linear-gradient(135deg,var(--gold) 0%,var(--amber) 60%,#e07020 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;line-height:1.1;margin-bottom:10px}
+    .hero .tagline{color:var(--muted);font-size:1rem;margin-bottom:24px;max-width:420px;line-height:1.6}
+    .version-chip{display:inline-flex;align-items:center;gap:6px;background:var(--subtle);border:1px solid var(--border);border-radius:100px;padding:5px 14px;font-size:.76rem;color:var(--muted);font-family:'JetBrains Mono',monospace;margin-bottom:36px}
+    .version-chip .dot{width:7px;height:7px;border-radius:50%;background:var(--green);animation:pulse 2s infinite}
+    @keyframes pulse{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(34,197,94,.4)}50%{opacity:.8;box-shadow:0 0 0 6px rgba(34,197,94,0)}}
+
+    /* ── Stats row ── */
+    .stats{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:40px;width:100%;max-width:480px}
+    .stat{flex:1;min-width:110px;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 12px;text-align:center;transition:border-color .2s}
+    .stat:hover{border-color:var(--subtle)}
+    .stat-val{font-size:1.6rem;font-weight:700;color:var(--gold);font-family:'JetBrains Mono',monospace;line-height:1}
+    .stat-lbl{font-size:.7rem;color:var(--muted);margin-top:5px;text-transform:uppercase;letter-spacing:.06em}
+
+    /* ── Sessions card ── */
+    .sessions-wrap{width:100%;max-width:520px;margin:0 auto 32px;position:relative;z-index:1}
+    .sessions-card{background:var(--card);border:1px solid var(--border);border-radius:16px;overflow:hidden}
+    .sessions-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border)}
+    .sessions-header span{font-size:.8rem;color:var(--muted);font-weight:500}
+    .sessions-header .count{font-family:'JetBrains Mono',monospace;font-size:.78rem;background:var(--subtle);border-radius:20px;padding:3px 10px;color:var(--text)}
+    .session-row{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid rgba(30,30,48,.7);transition:background .15s}
     .session-row:last-child{border-bottom:none}
-    .session-num{font-size:.88rem;color:#ccc;font-family:monospace}
-    .session-badge{font-size:.75rem;padding:3px 9px;border-radius:12px;font-weight:600}
-    .session-badge.on{background:#0a2a0a;color:#4caf50;border:1px solid #1a4a1a}
-    .session-badge.off{background:#1a0808;color:#f44336;border:1px solid #3a1010}
-    .session-up{font-size:.73rem;color:#555}
-    .empty-msg{color:#444;font-size:.82rem;text-align:center;padding:14px 0}
-    /* CTA */
-    .btn{display:inline-block;padding:13px 34px;background:linear-gradient(135deg,#f0c040,#f08020);color:#000;font-weight:700;border-radius:8px;text-decoration:none;font-size:1rem;transition:opacity .2s}
-    .btn:hover{opacity:.82}
-    .links{margin-top:18px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
-    .link{color:#777;text-decoration:none;font-size:.8rem;border:1px solid #2a2a2a;padding:5px 13px;border-radius:20px;transition:all .2s}
-    .link:hover{border-color:#f0c040;color:#f0c040}
-    footer{margin-top:22px;color:#444;font-size:.73rem}
+    .session-row:hover{background:rgba(255,255,255,.02)}
+    .session-icon{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--subtle),#1a1a2e);display:flex;align-items:center;justify-content:center;font-size:.9rem;flex-shrink:0}
+    .session-info{flex:1;min-width:0}
+    .session-num{font-family:'JetBrains Mono',monospace;font-size:.84rem;color:var(--text)}
+    .session-up{font-size:.7rem;color:var(--muted);margin-top:2px}
+    .session-badge{font-size:.72rem;padding:4px 10px;border-radius:100px;font-weight:600;white-space:nowrap}
+    .badge-on{background:rgba(34,197,94,.12);color:var(--green);border:1px solid rgba(34,197,94,.2)}
+    .badge-off{background:rgba(239,68,68,.1);color:var(--red);border:1px solid rgba(239,68,68,.15)}
+    .empty-row{padding:28px;text-align:center;color:var(--muted);font-size:.85rem}
+
+    /* ── CTA ── */
+    .cta-wrap{width:100%;max-width:520px;margin:0 auto;padding:0 0 20px;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:12px}
+    .btn-main{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:15px 28px;background:linear-gradient(135deg,var(--gold),var(--amber));color:#000;font-weight:700;border-radius:12px;text-decoration:none;font-size:1rem;transition:all .2s;box-shadow:0 4px 24px rgba(245,197,66,.2)}
+    .btn-main:hover{transform:translateY(-1px);box-shadow:0 8px 32px rgba(245,197,66,.3)}
+    .nav-links{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+    .nav-link{color:var(--muted);text-decoration:none;font-size:.78rem;border:1px solid var(--border);padding:7px 16px;border-radius:100px;transition:all .2s}
+    .nav-link:hover{border-color:var(--gold);color:var(--gold)}
+
+    /* ── Features ── */
+    .features{width:100%;max-width:520px;margin:32px auto 0;position:relative;z-index:1;padding:0 0 60px}
+    .features-title{text-align:center;font-size:.7rem;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:16px}
+    .feat-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .feat{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px;display:flex;align-items:flex-start;gap:10px}
+    .feat-icon{font-size:1.2rem;line-height:1;margin-top:1px}
+    .feat-name{font-size:.82rem;font-weight:600;color:var(--text);margin-bottom:2px}
+    .feat-desc{font-size:.72rem;color:var(--muted);line-height:1.4}
+
+    footer{text-align:center;color:var(--muted);font-size:.72rem;padding:0 0 28px;position:relative;z-index:1}
+    footer a{color:var(--muted);text-decoration:none}
+    footer a:hover{color:var(--gold)}
   </style>
 </head>
 <body>
-<div class="card">
-  <h1>⚡ NovaSpark Mini</h1>
-  <p class="sub">Multi-User WhatsApp Bot Server · By Dev-Ntando</p>
-  <div class="badge">🌐 Multi-User Mode · v${config.botVersion}</div>
 
-  <div class="stats-bar">
-    <div class="stat"><div class="stat-val" id="totalCount">…</div><div class="stat-lbl">Total Bots</div></div>
-    <div class="stat"><div class="stat-val" id="onlineCount">…</div><div class="stat-lbl">Online</div></div>
-    <div class="stat"><div class="stat-val" id="serverUp">…</div><div class="stat-lbl">Server Uptime</div></div>
-  </div>
+<div class="hero">
+  <div class="logo-ring">⚡</div>
+  <h1>NovaSpark Mini</h1>
+  <p class="tagline">Multi-user WhatsApp bot server. One deploy, unlimited bots. Always on.</p>
+  <div class="version-chip"><span class="dot"></span> v${config.botVersion} · Multi-User</div>
 
-  <div class="sessions-box">
-    <div class="sessions-title">📱 Running Bot Sessions (phone numbers masked for privacy)</div>
-    <div id="sessionsList"><div class="empty-msg">Loading…</div></div>
+  <div class="stats">
+    <div class="stat"><div class="stat-val" id="totalCount">—</div><div class="stat-lbl">Total Bots</div></div>
+    <div class="stat"><div class="stat-val" id="onlineCount">—</div><div class="stat-lbl">Online</div></div>
+    <div class="stat"><div class="stat-val" id="serverUp">—</div><div class="stat-lbl">Uptime</div></div>
   </div>
-
-  <a href="/pair" class="btn">🔗 Add Your Bot (Pair)</a>
-  <div class="links">
-    <a href="/api/status" class="link">📊 API</a>
-    <a href="/health"     class="link">🏥 Health</a>
-    <a href="/admin"      class="link">🔐 Admin</a>
-  </div>
-  <footer>NovaSpark Mini v${config.botVersion} · github.com/dev-modder/NovaSpark-Mini</footer>
 </div>
 
-<script>
-function fmtUp(s) {
-  const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;
-  return (h?h+'h ':'')+(m?m+'m ':'')+sec+'s';
-}
+<div class="sessions-wrap">
+  <div class="sessions-card">
+    <div class="sessions-header">
+      <span>📱 Active Sessions</span>
+      <span class="count" id="sessionCount">loading…</span>
+    </div>
+    <div id="sessionsList"><div class="empty-row">Connecting to server…</div></div>
+  </div>
+</div>
 
-async function refreshStatus() {
-  try {
-    const d = await (await fetch('/api/status')).json();
-    const sessions = d.sessions || [];
-    document.getElementById('totalCount').textContent  = sessions.length;
-    document.getElementById('onlineCount').textContent = sessions.filter(s=>s.connected).length;
-    document.getElementById('serverUp').textContent    = fmtUp(d.uptime||0);
-    const list = document.getElementById('sessionsList');
-    if (sessions.length === 0) {
-      list.innerHTML = '<div class="empty-msg">No bots connected yet — be the first! 🚀</div>';
-    } else {
-      list.innerHTML = sessions.map(s => \`
+<div class="cta-wrap">
+  <a href="/pair" class="btn-main">
+    <span>⚡</span>
+    <span>Pair Your Number</span>
+  </a>
+  <div class="nav-links">
+    <a href="/api/status" class="nav-link">📊 API Status</a>
+    <a href="/health"     class="nav-link">🏥 Health</a>
+    <a href="/admin"      class="nav-link">🔐 Admin Panel</a>
+  </div>
+</div>
+
+<div class="features">
+  <div class="features-title">What Nova can do</div>
+  <div class="feat-grid">
+    <div class="feat"><div class="feat-icon">🤖</div><div><div class="feat-name">Nova AI Chat</div><div class="feat-desc">Ask anything, get instant answers</div></div></div>
+    <div class="feat"><div class="feat-icon">🎨</div><div><div class="feat-name">AI Image Gen</div><div class="feat-desc">Generate images from text prompts</div></div></div>
+    <div class="feat"><div class="feat-icon">👁️</div><div><div class="feat-name">Vision AI</div><div class="feat-desc">Describe and analyse images</div></div></div>
+    <div class="feat"><div class="feat-icon">🎙️</div><div><div class="feat-name">Text to Voice</div><div class="feat-desc">Convert text to voice notes</div></div></div>
+    <div class="feat"><div class="feat-icon">📥</div><div><div class="feat-name">Downloader</div><div class="feat-desc">TikTok, YouTube, IG, FB, Pinterest</div></div></div>
+    <div class="feat"><div class="feat-icon">🛡️</div><div><div class="feat-name">Group Tools</div><div class="feat-desc">Antilink, welcome, kick, tagall</div></div></div>
+    <div class="feat"><div class="feat-icon">📝</div><div><div class="feat-name">Summarizer</div><div class="feat-desc">TLDR any long text instantly</div></div></div>
+    <div class="feat"><div class="feat-icon">🔥</div><div><div class="feat-name">Roast Engine</div><div class="feat-desc">AI roasts for group banter</div></div></div>
+  </div>
+</div>
+
+<footer>NovaSpark Mini v${config.botVersion} · By Dev-Ntando · <a href="https://github.com/dev-modder/NovaSpark-Mini" target="_blank">GitHub</a></footer>
+
+<script>
+function fmtUp(s){
+  const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;
+  if(h>0)return h+'h '+m+'m';
+  if(m>0)return m+'m '+sc+'s';
+  return sc+'s';
+}
+async function refresh(){
+  try{
+    const d=await(await fetch('/api/status')).json();
+    const sess=d.sessions||[];
+    const online=sess.filter(s=>s.connected);
+    document.getElementById('totalCount').textContent=sess.length;
+    document.getElementById('onlineCount').textContent=online.length;
+    document.getElementById('serverUp').textContent=fmtUp(d.uptime||0);
+    document.getElementById('sessionCount').textContent=sess.length+' bot'+(sess.length!==1?'s':'');
+    const list=document.getElementById('sessionsList');
+    if(!sess.length){
+      list.innerHTML='<div class="empty-row">No bots paired yet — be the first! 🚀</div>';
+    }else{
+      list.innerHTML=sess.map(s=>\`
         <div class="session-row">
-          <span class="session-num">\${s.maskedPhone}</span>
-          <span class="session-badge \${s.connected?'on':'off'}">\${s.connected?'🟢 Online':'🔴 Offline'}</span>
-          <span class="session-up">⏱ \${fmtUp(s.uptime||0)}</span>
+          <div class="session-icon">📱</div>
+          <div class="session-info">
+            <div class="session-num">\${s.maskedPhone}</div>
+            <div class="session-up">⏱ \${fmtUp(s.uptime||0)}</div>
+          </div>
+          <span class="session-badge \${s.connected?'badge-on':'badge-off'}">\${s.connected?'● Online':'○ Offline'}</span>
         </div>\`).join('');
     }
-  } catch(e) {
-    document.getElementById('sessionsList').innerHTML = '<div class="empty-msg">Could not reach server.</div>';
+  }catch(e){
+    document.getElementById('sessionsList').innerHTML='<div class="empty-row">Could not reach server.</div>';
   }
 }
-refreshStatus();
-setInterval(refreshStatus, 6000);
+refresh();setInterval(refresh,7000);
 </script>
 </body>
 </html>`;
@@ -347,45 +417,83 @@ function pairingHTML() {
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>Pair WhatsApp — ${config.botName}</title>
+  <title>Pair Your Number — ${config.botName}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"/>
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
-    body{background:#0d0d0d;color:#e0e0e0;font-family:'Segoe UI',sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
-    .card{background:#111;border:1px solid #1e1e1e;border-radius:16px;padding:28px 24px;width:100%;max-width:440px}
-    h1{font-size:1.3rem;color:#f0c040;margin-bottom:4px;text-align:center}
-    .sub{color:#555;font-size:.82rem;text-align:center;margin-bottom:20px}
-    .tabs{display:flex;gap:8px;margin-bottom:20px}
-    .tab{flex:1;padding:10px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:8px;color:#888;cursor:pointer;font-size:.88rem;transition:all .2s}
-    .tab.active{background:#f0c04015;border-color:#f0c040;color:#f0c040;font-weight:600}
+    :root{--bg:#080810;--surface:#0f0f1a;--card:#13131f;--border:#1e1e30;--gold:#f5c542;--amber:#f09030;--green:#22c55e;--red:#ef4444;--text:#e8e8f0;--muted:#6b6b80;--subtle:#2a2a3a}
+    body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px}
+    body::before{content:'';position:fixed;top:-300px;left:50%;transform:translateX(-50%);width:600px;height:600px;background:radial-gradient(circle,rgba(245,197,66,.06) 0%,transparent 70%);pointer-events:none}
+
+    .card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:32px 28px;width:100%;max-width:440px;position:relative;z-index:1;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+
+    .card-header{text-align:center;margin-bottom:28px}
+    .card-icon{width:56px;height:56px;border-radius:14px;background:linear-gradient(135deg,var(--gold),var(--amber));display:flex;align-items:center;justify-content:center;font-size:1.5rem;margin:0 auto 14px}
+    .card-header h1{font-size:1.4rem;font-weight:800;background:linear-gradient(135deg,var(--gold),var(--amber));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+    .card-header p{color:var(--muted);font-size:.84rem;margin-top:5px}
+
+    /* Tabs */
+    .tabs{display:flex;gap:6px;margin-bottom:24px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:4px}
+    .tab{flex:1;padding:9px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:.84rem;font-weight:500;border-radius:8px;transition:all .2s;font-family:'Inter',sans-serif}
+    .tab:hover{color:var(--text)}
+    .tab.active{background:var(--card);color:var(--gold);font-weight:600;box-shadow:0 1px 6px rgba(0,0,0,.3)}
+
     .panel{display:none}.panel.active{display:block}
-    label{display:block;color:#888;font-size:.8rem;margin-bottom:6px}
-    input{width:100%;padding:11px 14px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:8px;color:#e0e0e0;font-size:.95rem;outline:none;margin-bottom:10px}
-    input:focus{border-color:#f0c040}
-    .hint{color:#444;font-size:.74rem;margin-bottom:14px}
-    .btn{width:100%;padding:12px;background:#f0c040;color:#000;border:none;border-radius:8px;font-size:.95rem;font-weight:700;cursor:pointer;transition:opacity .2s}
-    .btn:disabled{opacity:.4;cursor:not-allowed}
-    .box{background:#161616;border:1px solid #2a2a2a;border-radius:10px;padding:18px;margin-top:16px}
-    .box-title{font-weight:600;color:#f0c040;margin-bottom:12px;font-size:.95rem}
-    .steps{padding-left:18px;color:#aaa;font-size:.84rem;line-height:1.9}
-    .code{font-size:2rem;font-weight:700;letter-spacing:6px;color:#f0c040;text-align:center;padding:16px;background:#0d0d0d;border-radius:8px;border:2px dashed #f0c040;cursor:pointer;margin:14px 0 4px;user-select:all}
-    .qr-wrap{text-align:center;padding:12px 0}
-    .qr-wrap img{width:230px;height:230px;border-radius:10px;border:3px solid #f0c040;background:#fff;padding:5px}
-    .qr-note{color:#555;font-size:.76rem;text-align:center;margin-top:8px}
-    .spinner{display:inline-block;width:16px;height:16px;border:2px solid #333;border-top-color:#f0c040;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:8px}
+
+    /* Form */
+    label{display:block;font-size:.78rem;font-weight:500;color:var(--muted);margin-bottom:7px;text-transform:uppercase;letter-spacing:.05em}
+    .input-wrap{position:relative;margin-bottom:8px}
+    .input-wrap .flag{position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:1rem;pointer-events:none}
+    input{width:100%;padding:12px 14px 12px 38px;background:var(--surface);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:.95rem;outline:none;transition:border-color .2s;font-family:'Inter',sans-serif}
+    input:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(245,197,66,.08)}
+    .hint{color:var(--muted);font-size:.72rem;margin-bottom:16px;opacity:.7}
+
+    .btn{width:100%;padding:13px;background:linear-gradient(135deg,var(--gold),var(--amber));color:#000;border:none;border-radius:10px;font-size:.95rem;font-weight:700;cursor:pointer;transition:all .2s;font-family:'Inter',sans-serif;margin-top:4px}
+    .btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 6px 20px rgba(245,197,66,.25)}
+    .btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+
+    /* Results */
+    .box{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;margin-top:16px}
+    .box-title{font-weight:700;color:var(--gold);margin-bottom:12px;font-size:.9rem;display:flex;align-items:center;gap:7px}
+    .steps{padding-left:18px;color:var(--muted);font-size:.82rem;line-height:2}
+    .steps li{margin-bottom:2px}
+    .steps strong{color:var(--text)}
+
+    .code{font-family:'JetBrains Mono',monospace;font-size:2.2rem;font-weight:700;letter-spacing:8px;color:var(--gold);text-align:center;padding:18px;background:var(--bg);border-radius:10px;border:2px dashed rgba(245,197,66,.35);cursor:pointer;margin:14px 0 4px;transition:all .2s;user-select:all}
+    .code:hover{border-color:var(--gold);background:rgba(245,197,66,.04)}
+    .code-hint{color:var(--muted);font-size:.72rem;text-align:center;margin-bottom:4px}
+
+    .qr-wrap{text-align:center;padding:16px 0 8px}
+    .qr-wrap img{width:220px;height:220px;border-radius:12px;border:3px solid var(--gold);background:#fff;padding:6px;box-shadow:0 0 30px rgba(245,197,66,.15)}
+    .qr-note{color:var(--muted);font-size:.73rem;text-align:center;margin-top:10px}
+
+    .spinner{display:inline-block;width:16px;height:16px;border:2px solid var(--subtle);border-top-color:var(--gold);border-radius:50%;animation:spin .65s linear infinite;vertical-align:middle;margin-right:8px;flex-shrink:0}
     @keyframes spin{to{transform:rotate(360deg)}}
-    .waiting{color:#888;font-size:.86rem;padding:12px 0;display:flex;align-items:center}
-    .success{background:#0a1a0a;border:1px solid #2a4a2a;border-radius:10px;padding:20px;text-align:center;margin-top:16px}
-    .success h2{color:#4caf50;margin-bottom:6px}
-    .success p{color:#888;font-size:.86rem;margin-top:6px}
-    .err{background:#1a0606;border:1px solid #4a1a1a;border-radius:8px;padding:12px;color:#ff7070;font-size:.84rem;margin-top:12px}
-    a.back{display:block;text-align:center;margin-top:18px;color:#555;font-size:.8rem;text-decoration:none}
-    a.back:hover{color:#f0c040}
+    .waiting{color:var(--muted);font-size:.84rem;padding:14px 0;display:flex;align-items:center;gap:4px}
+
+    .success{background:rgba(34,197,94,.06);border:1px solid rgba(34,197,94,.2);border-radius:12px;padding:24px;text-align:center;margin-top:16px}
+    .success .s-icon{font-size:2.5rem;margin-bottom:10px}
+    .success h2{color:var(--green);font-size:1.1rem;margin-bottom:6px}
+    .success p{color:var(--muted);font-size:.83rem;line-height:1.6}
+    .success strong{color:var(--text)}
+
+    .err{background:rgba(239,68,68,.06);border:1px solid rgba(239,68,68,.2);border-radius:10px;padding:13px 14px;color:#fca5a5;font-size:.83rem;margin-top:12px;line-height:1.5}
+
+    .back{display:flex;align-items:center;justify-content:center;gap:5px;margin-top:20px;color:var(--muted);font-size:.78rem;text-decoration:none;transition:color .2s}
+    .back:hover{color:var(--gold)}
+
+    .qr-info{color:var(--muted);font-size:.83rem;margin-bottom:16px;line-height:1.6;text-align:center}
+    .qr-info small{display:block;margin-top:4px;font-size:.73rem;opacity:.6}
   </style>
 </head>
 <body>
 <div class="card">
-  <h1>⚡ ${config.botName}</h1>
-  <p class="sub">Link your WhatsApp number to the bot</p>
+  <div class="card-header">
+    <div class="card-icon">⚡</div>
+    <h1>${config.botName}</h1>
+    <p>Link your WhatsApp number to activate your bot</p>
+  </div>
 
   <div class="tabs">
     <button class="tab active" id="tab-pair-btn" onclick="showPanel('pair')">📱 Pairing Code</button>
@@ -394,20 +502,23 @@ function pairingHTML() {
 
   <!-- ── Pairing Code Panel ───────────────────────────────────────────────── -->
   <div class="panel active" id="panel-pair">
-    <label>Your phone number (with country code, no +)</label>
-    <input id="pair-phone" type="tel" placeholder="e.g. 263786831091" inputmode="numeric"/>
-    <p class="hint">🇿🇼 263… · 🇿🇦 27… · 🇺🇸 1… · 🇬🇧 44…</p>
+    <label>Phone number (country code + number, no +)</label>
+    <div class="input-wrap">
+      <span class="flag">📱</span>
+      <input id="pair-phone" type="tel" placeholder="e.g. 263771629199" inputmode="numeric"/>
+    </div>
+    <p class="hint">🇿🇼 263… · 🇿🇦 27… · 🇺🇸 1… · 🇬🇧 44… · 🇳🇬 234…</p>
     <button class="btn" id="pair-btn" onclick="doPair()">⚡ Get Pairing Code</button>
     <div id="pair-result"></div>
   </div>
 
   <!-- ── QR Code Panel ────────────────────────────────────────────────────── -->
   <div class="panel" id="panel-qr">
-    <p style="color:#888;font-size:.86rem;margin-bottom:14px">
-      No phone number needed — just click the button, then scan the QR in WhatsApp.<br>
-      <span style="color:#444;font-size:.76rem">WhatsApp → Settings → Linked Devices → Link a Device</span>
+    <p class="qr-info">
+      No phone number needed — just scan with WhatsApp camera.
+      <small>WhatsApp → Settings → Linked Devices → Link a Device</small>
     </p>
-    <button class="btn" id="qr-btn" onclick="doQR()">📷 Show QR Code</button>
+    <button class="btn" id="qr-btn" onclick="doQR()">📷 Generate QR Code</button>
     <div id="qr-result"></div>
   </div>
 
@@ -427,11 +538,11 @@ function showPanel(name) {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function html(id, content) { const el = document.getElementById(id); if (el) el.innerHTML = content; }
 function err(id, msg)  { html(id, '<div class="err">⚠️ ' + msg + '</div>'); }
-function wait(id, msg) { html(id, '<div class="waiting"><span class="spinner"></span>' + msg + '</div>'); }
+function wait(id, msg) { html(id, '<div class="waiting"><span class="spinner"></span><span>' + msg + '</span></div>'); }
 function success(id, number) {
-  html(id, '<div class="success"><div style="font-size:2rem">✅</div><h2>Bot is Online!</h2>' +
+  html(id, '<div class="success"><div class="s-icon">✅</div><h2>Bot is Live!</h2>' +
     (number ? '<p>Connected as <strong>+' + number + '</strong></p>' : '') +
-    '<p style="margin-top:10px">Your bot is now running. You can close this page.</p></div>');
+    '<p style="margin-top:8px">Your bot is online and ready. Type <strong>.menu</strong> in WhatsApp to get started.</p></div>');
 }
 
 // ── PAIRING CODE ──────────────────────────────────────────────────────────────
@@ -455,14 +566,14 @@ async function doPair() {
     }
 
     html('pair-result', '<div class="box">' +
-      '<div class="box-title">Enter this code in WhatsApp</div>' +
-      '<ol class="steps"><li>Open WhatsApp on your phone</li>' +
+      '<div class="box-title">📋 Enter this code in WhatsApp</div>' +
+      '<ol class="steps"><li>Open <strong>WhatsApp</strong> on your phone</li>' +
       '<li>Go to <strong>Settings → Linked Devices → Link a Device</strong></li>' +
       '<li>Tap <strong>"Link with phone number instead"</strong></li>' +
-      '<li>Enter the code below (tap to copy):</li></ol>' +
+      '<li>Enter the code below — tap to copy:</li></ol>' +
       '<div class="code" onclick="copyCode(this)" title="Tap to copy">' + data.code + '</div>' +
-      '<p style="color:#555;font-size:.75rem;text-align:center">⚠️ Expires in ~60 s</p></div>' +
-      '<div id="pair-wait"><div class="waiting"><span class="spinner"></span>Waiting for WhatsApp to confirm…</div></div>');
+      '<p class="code-hint">⏱ Expires in ~60 seconds</p></div>' +
+      '<div id="pair-wait"><div class="waiting"><span class="spinner"></span><span>Waiting for WhatsApp to confirm…</span></div></div>');
 
     _pairPoll = setInterval(async () => {
       try {
@@ -678,41 +789,56 @@ function adminLoginHTML(errorMsg, next) {
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>Admin Login — NovaSpark Mini</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0a0a0a;color:#e0e0e0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-    .card{background:#141414;border:1px solid #252525;border-radius:18px;padding:44px 40px;max-width:420px;width:100%;box-shadow:0 12px 48px rgba(0,0,0,.7)}
-    .logo{text-align:center;margin-bottom:28px}
-    .logo h1{font-size:1.7rem;background:linear-gradient(135deg,#f0c040,#f08020);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:4px}
-    .logo p{color:#555;font-size:.82rem}
-    .badge{display:inline-block;background:#1c1c1c;border:1px solid #2a2a2a;border-radius:20px;padding:5px 14px;font-size:.75rem;color:#888;margin-bottom:24px;text-align:center;width:100%}
-    label{display:block;font-size:.82rem;color:#888;margin-bottom:5px;margin-top:16px}
-    input{width:100%;padding:12px 14px;background:#0e0e0e;border:1px solid #2a2a2a;border-radius:8px;color:#fff;font-size:.95rem;outline:none;transition:border-color .2s}
-    input:focus{border-color:#f0c040}
-    .btn{width:100%;margin-top:24px;padding:13px;background:linear-gradient(135deg,#f0c040,#f08020);color:#000;font-weight:700;border:none;border-radius:8px;font-size:1rem;cursor:pointer;transition:opacity .2s;letter-spacing:.03em}
-    .btn:hover{opacity:.85}
-    .error{background:#180808;border:1px solid #4a1010;border-radius:8px;padding:11px 14px;color:#ff7070;font-size:.84rem;margin-top:16px}
-    footer{text-align:center;margin-top:24px;color:#333;font-size:.72rem}
-    .lock-icon{font-size:2.4rem;margin-bottom:10px}
+    :root{--bg:#080810;--card:#13131f;--border:#1e1e30;--gold:#f5c542;--amber:#f09030;--red:#ef4444;--text:#e8e8f0;--muted:#6b6b80;--surface:#0f0f1a}
+    body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+    body::before{content:'';position:fixed;top:-200px;left:50%;transform:translateX(-50%);width:500px;height:500px;background:radial-gradient(circle,rgba(245,197,66,.05) 0%,transparent 70%);pointer-events:none}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:40px 36px;max-width:400px;width:100%;box-shadow:0 24px 64px rgba(0,0,0,.6);position:relative;z-index:1}
+    .top{text-align:center;margin-bottom:32px}
+    .lock{width:60px;height:60px;border-radius:16px;background:linear-gradient(135deg,var(--gold),var(--amber));display:flex;align-items:center;justify-content:center;font-size:1.6rem;margin:0 auto 16px;box-shadow:0 8px 24px rgba(245,197,66,.2)}
+    .top h1{font-size:1.5rem;font-weight:800;background:linear-gradient(135deg,var(--gold),var(--amber));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+    .top p{color:var(--muted);font-size:.82rem;margin-top:5px}
+    .chip{display:inline-flex;align-items:center;gap:5px;background:var(--surface);border:1px solid var(--border);border-radius:100px;padding:5px 13px;font-size:.73rem;color:var(--muted);margin-top:12px}
+    label{display:block;font-size:.75rem;font-weight:600;color:var(--muted);margin-bottom:7px;margin-top:20px;text-transform:uppercase;letter-spacing:.06em}
+    .input-wrap{position:relative}
+    .input-wrap .ico{position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:.9rem;opacity:.5}
+    input{width:100%;padding:12px 14px 12px 36px;background:var(--surface);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:.92rem;outline:none;transition:border-color .2s;font-family:'Inter',sans-serif}
+    input:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(245,197,66,.08)}
+    .btn{width:100%;margin-top:26px;padding:13px;background:linear-gradient(135deg,var(--gold),var(--amber));color:#000;font-weight:700;border:none;border-radius:10px;font-size:.95rem;cursor:pointer;transition:all .2s;font-family:'Inter',sans-serif;letter-spacing:.02em}
+    .btn:hover{transform:translateY(-1px);box-shadow:0 6px 20px rgba(245,197,66,.25)}
+    .error{background:rgba(239,68,68,.06);border:1px solid rgba(239,68,68,.2);border-radius:10px;padding:12px 14px;color:#fca5a5;font-size:.82rem;margin-top:16px;display:flex;align-items:center;gap:8px}
+    footer{text-align:center;margin-top:24px;color:var(--muted);font-size:.7rem;opacity:.5}
+    a.back{display:block;text-align:center;margin-top:16px;color:var(--muted);font-size:.75rem;text-decoration:none;transition:color .2s}
+    a.back:hover{color:var(--gold)}
   </style>
 </head>
 <body>
 <div class="card">
-  <div class="logo">
-    <div class="lock-icon">🔐</div>
+  <div class="top">
+    <div class="lock">🔐</div>
     <h1>Admin Panel</h1>
     <p>NovaSpark Mini v${config.botVersion}</p>
+    <div class="chip">🛡️ Restricted access</div>
   </div>
-  <div class="badge">🛡️ Restricted access — authorised users only</div>
   <form method="POST" action="/admin/login">
     <input type="hidden" name="next" value="${next}"/>
     <label for="username">Username</label>
-    <input id="username" name="username" type="text" placeholder="Enter username" autocomplete="username" required/>
+    <div class="input-wrap">
+      <span class="ico">👤</span>
+      <input id="username" name="username" type="text" placeholder="Enter username" autocomplete="username" required/>
+    </div>
     <label for="password">Password</label>
-    <input id="password" name="password" type="password" placeholder="Enter password" autocomplete="current-password" required/>
-    ${errorMsg ? `<div class="error">${errorMsg}</div>` : ''}
-    <button type="submit" class="btn">🔑 Sign In</button>
+    <div class="input-wrap">
+      <span class="ico">🔑</span>
+      <input id="password" name="password" type="password" placeholder="Enter password" autocomplete="current-password" required/>
+    </div>
+    ${errorMsg ? `<div class="error">⚠️ ${errorMsg}</div>` : ''}
+    <button type="submit" class="btn">Sign In →</button>
   </form>
+  <a href="/" class="back">← Back to home</a>
   <footer>⚡ NovaSpark Mini · By Dev-Ntando</footer>
 </div>
 </body>
@@ -746,89 +872,99 @@ function adminDashboardHTML(sessions) {
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>Admin — NovaSpark Mini</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"/>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0a0a0a;color:#e0e0e0;min-height:100vh}
-    nav{background:#111;border-bottom:1px solid #1e1e1e;padding:14px 28px;display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:100}
-    .nav-brand{font-size:1.05rem;font-weight:700;background:linear-gradient(135deg,#f0c040,#f08020);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
-    .nav-user{color:#555;font-size:.8rem}
-    .logout-btn{background:none;border:1px solid #2a2a2a;color:#888;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:.8rem;transition:all .2s}
-    .logout-btn:hover{border-color:#f44336;color:#f44336}
+    :root{--bg:#080810;--surface:#0f0f1a;--card:#13131f;--border:#1e1e30;--gold:#f5c542;--amber:#f09030;--green:#22c55e;--red:#ef4444;--text:#e8e8f0;--muted:#6b6b80;--subtle:#2a2a3a}
+    body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+    nav{background:var(--card);border-bottom:1px solid var(--border);padding:13px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:100;backdrop-filter:blur(12px)}
+    .nav-brand{font-size:1rem;font-weight:800;background:linear-gradient(135deg,var(--gold),var(--amber));-webkit-background-clip:text;-webkit-text-fill-color:transparent;display:flex;align-items:center;gap:7px}
+    .nav-user{color:var(--muted);font-size:.78rem;font-family:'JetBrains Mono',monospace}
+    .logout-btn{background:none;border:1px solid var(--border);color:var(--muted);border-radius:8px;padding:6px 14px;cursor:pointer;font-size:.78rem;transition:all .2s;font-family:'Inter',sans-serif}
+    .logout-btn:hover{border-color:var(--red);color:var(--red)}
     main{max-width:960px;margin:0 auto;padding:28px 16px}
     /* Tabs */
-    .tabs{display:flex;gap:4px;margin-bottom:24px;border-bottom:1px solid #1e1e1e;padding-bottom:0}
-    .tab{padding:10px 18px;background:none;border:none;color:#666;cursor:pointer;font-size:.88rem;border-bottom:2px solid transparent;transition:all .2s;white-space:nowrap}
-    .tab:hover{color:#ddd}
-    .tab.active{color:#f0c040;border-bottom-color:#f0c040}
+    .tabs{display:flex;gap:2px;margin-bottom:28px;border-bottom:1px solid var(--border);padding-bottom:0;overflow-x:auto}
+    .tab{padding:10px 16px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:.84rem;font-weight:500;border-bottom:2px solid transparent;transition:all .2s;white-space:nowrap;font-family:'Inter',sans-serif}
+    .tab:hover{color:var(--text)}
+    .tab.active{color:var(--gold);border-bottom-color:var(--gold);font-weight:600}
     .panel{display:none}.panel.active{display:block}
     /* Section heading */
-    h2{font-size:1.1rem;color:#ddd;margin-bottom:16px;display:flex;align-items:center;gap:8px}
+    h2{font-size:1rem;color:var(--text);margin-bottom:16px;display:flex;align-items:center;gap:8px;font-weight:700}
     /* Stat grid */
-    .stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:22px}
-    .stat{background:#141414;border:1px solid #1e1e1e;border-radius:10px;padding:16px}
-    .stat-label{font-size:.72rem;color:#555;text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px}
-    .stat-value{font-size:1.3rem;font-weight:700;color:#f0c040}
-    .stat-value.green{color:#4caf50}.stat-value.red{color:#f44336}.stat-value.muted{color:#888;font-size:.95rem}
+    .stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:20px}
+    .stat{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+    .stat-label{font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;font-weight:600}
+    .stat-value{font-size:1.4rem;font-weight:700;color:var(--gold);font-family:'JetBrains Mono',monospace}
+    .stat-value.green{color:var(--green)}.stat-value.red{color:var(--red)}.stat-value.muted{color:var(--muted);font-size:1rem}
     /* Cards */
-    .card{background:#141414;border:1px solid #1e1e1e;border-radius:12px;padding:22px;margin-bottom:16px}
-    .card-title{font-size:.95rem;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:7px}
-    .card-desc{color:#555;font-size:.8rem;margin-bottom:18px;line-height:1.5}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:14px}
+    .card-title{font-size:.92rem;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:8px}
+    .card-desc{color:var(--muted);font-size:.78rem;margin-bottom:16px;line-height:1.6}
     /* Toggle row */
     .toggle-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
     /* Toggle switch */
     .switch{position:relative;display:inline-block;width:50px;height:26px;flex-shrink:0}
     .switch input{opacity:0;width:0;height:0}
-    .slider{position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background:#2a2a2a;border-radius:26px;transition:.3s}
-    .slider:before{position:absolute;content:"";height:20px;width:20px;left:3px;bottom:3px;background:#666;border-radius:50%;transition:.3s}
-    input:checked + .slider{background:linear-gradient(135deg,#f0c040,#f08020)}
+    .slider{position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background:var(--subtle);border-radius:26px;transition:.3s}
+    .slider:before{position:absolute;content:"";height:20px;width:20px;left:3px;bottom:3px;background:var(--muted);border-radius:50%;transition:.3s}
+    input:checked + .slider{background:linear-gradient(135deg,var(--gold),var(--amber))}
     input:checked + .slider:before{transform:translateX(24px);background:#fff}
     /* Status dot */
-    .dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex-shrink:0}
-    .dot.on{background:#f44336;box-shadow:0 0 7px #f4433688}.dot.off{background:#4caf50;box-shadow:0 0 7px #4caf5088}
+    .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+    .dot.on{background:var(--red);box-shadow:0 0 6px rgba(239,68,68,.5)}.dot.off{background:var(--green);box-shadow:0 0 6px rgba(34,197,94,.5)}
     /* Text input row */
     .input-row{display:flex;gap:8px;margin-top:10px}
-    .input-row input{flex:1;padding:10px 12px;background:#0e0e0e;border:1px solid #2a2a2a;border-radius:7px;color:#fff;font-size:.88rem;outline:none;transition:border-color .2s}
-    .input-row input:focus{border-color:#f0c040}
-    .btn-sm{padding:10px 16px;font-size:.82rem;font-weight:600;border:none;border-radius:7px;cursor:pointer;transition:opacity .2s;white-space:nowrap}
-    .btn-green{background:#4caf50;color:#fff}.btn-red{background:#f44336;color:#fff}
+    .input-row input{flex:1;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:.86rem;outline:none;transition:border-color .2s;font-family:'Inter',sans-serif}
+    .input-row input:focus{border-color:var(--gold)}
+    .btn-sm{padding:9px 15px;font-size:.8rem;font-weight:600;border:none;border-radius:8px;cursor:pointer;transition:opacity .2s;white-space:nowrap;font-family:'Inter',sans-serif}
+    .btn-green{background:var(--green);color:#000}.btn-red{background:var(--red);color:#fff}
     .btn-sm:hover{opacity:.82}
     /* Tag list */
     .tag-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;min-height:24px}
-    .tag{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:20px;padding:5px 12px;font-size:.76rem;color:#aaa;display:flex;align-items:center;gap:6px}
-    .tag button{background:none;border:none;color:#666;cursor:pointer;font-size:.82rem;padding:0;transition:color .2s}
-    .tag button:hover{color:#f44336}
+    .tag{background:var(--surface);border:1px solid var(--border);border-radius:100px;padding:5px 12px;font-size:.74rem;color:var(--muted);display:flex;align-items:center;gap:6px}
+    .tag button{background:none;border:none;color:var(--muted);cursor:pointer;font-size:.8rem;padding:0;transition:color .2s}
+    .tag button:hover{color:var(--red)}
     /* Range + number */
     .range-row{display:flex;align-items:center;gap:12px;margin-top:10px}
-    .range-row input[type=range]{flex:1;accent-color:#f0c040}
-    .range-val{width:40px;text-align:center;color:#f0c040;font-weight:700;font-size:.95rem}
+    .range-row input[type=range]{flex:1;accent-color:var(--gold)}
+    .range-val{width:40px;text-align:center;color:var(--gold);font-weight:700;font-size:.92rem;font-family:'JetBrains Mono',monospace}
     /* Schedule */
     .hour-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
-    .hour-row label{color:#888;font-size:.82rem;white-space:nowrap}
-    .hour-row input[type=number]{width:70px;padding:8px;background:#0e0e0e;border:1px solid #2a2a2a;border-radius:7px;color:#fff;font-size:.88rem;outline:none;text-align:center}
-    .hour-row input:focus{border-color:#f0c040}
+    .hour-row label{color:var(--muted);font-size:.8rem;white-space:nowrap}
+    .hour-row input[type=number]{width:70px;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:.86rem;outline:none;text-align:center;font-family:'JetBrains Mono',monospace}
+    .hour-row input:focus{border-color:var(--gold)}
     /* Save button */
-    .save-btn{margin-top:14px;padding:10px 24px;background:linear-gradient(135deg,#f0c040,#f08020);color:#000;font-weight:700;border:none;border-radius:7px;cursor:pointer;font-size:.88rem;transition:opacity .2s}
-    .save-btn:hover{opacity:.85}
-    .del-btn{padding:5px 12px;background:#1a0606;border:1px solid #4a1010;color:#ff7070;border-radius:6px;cursor:pointer;font-size:.78rem;transition:all .2s}
-    .del-btn:hover{background:#2a0808;border-color:#f44336}
+    .save-btn{margin-top:14px;padding:10px 22px;background:linear-gradient(135deg,var(--gold),var(--amber));color:#000;font-weight:700;border:none;border-radius:8px;cursor:pointer;font-size:.86rem;transition:all .2s;font-family:'Inter',sans-serif}
+    .save-btn:hover{transform:translateY(-1px);box-shadow:0 4px 14px rgba(245,197,66,.2)}
+    .del-btn{padding:5px 12px;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2);color:#fca5a5;border-radius:6px;cursor:pointer;font-size:.76rem;transition:all .2s;font-family:'Inter',sans-serif}
+    .del-btn:hover{background:rgba(239,68,68,.15);border-color:var(--red)}
     /* Feedback */
-    .feedback{font-size:.8rem;margin-top:8px;min-height:18px;color:#4caf50}
-    .feedback.err{color:#f44336}
+    .feedback{font-size:.78rem;margin-top:8px;min-height:18px;color:var(--green)}
+    .feedback.err{color:var(--red)}
     /* Quick links */
     .qlinks{display:flex;flex-wrap:wrap;gap:8px}
-    .qlink{background:#141414;border:1px solid #1e1e1e;border-radius:7px;padding:8px 14px;color:#888;text-decoration:none;font-size:.8rem;transition:all .2s}
-    .qlink:hover{border-color:#f0c040;color:#f0c040}
-    footer{text-align:center;color:#222;font-size:.7rem;padding:18px}
-    @media(max-width:480px){.tabs{overflow-x:auto}.tab{font-size:.8rem;padding:8px 12px}}
+    .qlink{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;color:var(--muted);text-decoration:none;font-size:.78rem;transition:all .2s}
+    .qlink:hover{border-color:var(--gold);color:var(--gold)}
+    /* Sessions table */
+    table{width:100%;border-collapse:collapse;font-size:.82rem}
+    th{text-align:left;padding:10px 12px;color:var(--muted);font-weight:600;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--border)}
+    td{padding:12px 12px;border-bottom:1px solid rgba(30,30,48,.5);vertical-align:middle}
+    tr:last-child td{border-bottom:none}
+    tr:hover td{background:rgba(255,255,255,.015)}
+    code{font-family:'JetBrains Mono',monospace;color:var(--gold);font-size:.85em}
+    footer{text-align:center;color:var(--muted);font-size:.7rem;padding:20px;opacity:.4}
+    @media(max-width:500px){.tab{font-size:.78rem;padding:8px 10px}}
   </style>
 </head>
 <body>
 <nav>
-  <span class="nav-brand">⚡ NovaSpark Admin</span>
-  <div style="display:flex;align-items:center;gap:14px">
+  <span class="nav-brand"><span>⚡</span> NovaSpark Admin</span>
+  <div style="display:flex;align-items:center;gap:12px">
     <span class="nav-user">👤 ${config.adminUsername}</span>
     <form method="POST" action="/admin/logout" style="margin:0">
-      <button type="submit" class="logout-btn">🚪 Logout</button>
+      <button type="submit" class="logout-btn">Logout</button>
     </form>
   </div>
 </nav>
