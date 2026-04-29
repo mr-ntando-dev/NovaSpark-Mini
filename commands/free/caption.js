@@ -57,13 +57,24 @@ module.exports = async function caption(sock, msg, args) {
   }, { quoted: msg });
 
   try {
-    // Download the image buffer
-    const stream  = await sock.downloadMediaMessage(targetMsg);
-    const chunks  = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    const imgBuf  = Buffer.concat(chunks);
-    const b64     = imgBuf.toString('base64');
-    const mime    = imgMsg.mimetype || 'image/jpeg';
+    // Download the image buffer using Baileys downloadMediaMessage
+    const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+    const _silentLogger = {
+      warn: () => {}, info: () => {}, error: () => {}, debug: () => {}, trace: () => {},
+      child: () => ({ warn:()=>{}, info:()=>{}, error:()=>{}, debug:()=>{}, trace:()=>{}, child:()=>({}) }),
+    };
+
+    const imgBuf = await downloadMediaMessage(
+      targetMsg,
+      'buffer',
+      {},
+      { logger: _silentLogger }
+    );
+
+    if (!imgBuf || imgBuf.length < 100) throw new Error('Downloaded image is empty or too small');
+
+    const b64  = imgBuf.toString('base64');
+    const mime = imgMsg.mimetype || 'image/jpeg';
 
     // Use Pollinations vision API
     let description;
